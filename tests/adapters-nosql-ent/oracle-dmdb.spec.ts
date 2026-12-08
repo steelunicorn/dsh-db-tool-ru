@@ -35,7 +35,13 @@ const dmConn: ResolvedConnection = {
  */
 function makeOraPool(rows: Record<string, unknown>[] = [], meta: Array<{ name: string }> = [{ name: 'A' }]) {
   const connObj = {
-    execute: vi.fn(async (_sql?: string, _binds?: unknown[], _opts?: unknown) => ({ rows, metaData: meta, rowsAffected: 1 })),
+    execute: vi.fn(async (sql?: string, _binds?: unknown[], _opts?: unknown) => {
+      // 分页方言探测（serverSupportsFetchFirst）先跑一条 v$version：默认按 12c+ 回答
+      if (/v\$version/i.test(String(sql ?? ''))) {
+        return { rows: [{ BANNER: 'Oracle Database 19c Enterprise Edition Release 19.0.0.0.0 - Production' }], metaData: [{ name: 'BANNER' }], rowsAffected: 0 };
+      }
+      return { rows, metaData: meta, rowsAffected: 1 };
+    }),
     commit: vi.fn(async () => undefined),
     rollback: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
@@ -202,7 +208,8 @@ describe('Oracle 元数据（mock pool）', () => {
     ], [{ name: 'NAME' }, { name: 'OBJ_TYPE' }, { name: 'COMMENTS' }]);
     const a = await createOracleAdapter(oraConn, { pool });
     const ts = await a.listTables();
-    const sql = pool.connObj.execute.mock.calls[0]![0] as string;
+    const calls = pool.connObj.execute.mock.calls.filter((c) => !/v\$version/i.test(String(c[0])));
+    const sql = calls[0]![0] as string;
     expect(sql).toContain('all_tables');
     expect(sql).toContain('all_views');
     expect(sql).toContain('all_tab_comments');
@@ -210,7 +217,7 @@ describe('Oracle 元数据（mock pool）', () => {
     expect(sql).toContain("NOT LIKE 'BIN$%'");
     expect(sql).toContain("NOT LIKE 'SYS\\_IOT\\_OVER\\_%' ESCAPE '\\'");
     // UNION 两个分支各定位一次 owner
-    expect(pool.connObj.execute.mock.calls[0]![1]).toEqual(['SCOTT', 'SCOTT']);
+    expect(calls[0]![1]).toEqual(['SCOTT', 'SCOTT']);
     expect(ts).toEqual([
       { name: 'BONUS', type: 'TABLE', comment: undefined },
       { name: 'EMP', type: 'TABLE', comment: '员工表' },
@@ -244,12 +251,13 @@ describe('Oracle 元数据（mock pool）', () => {
     const pool = makeOraPool([{ A: 1 }], [{ name: 'A' }]);
     const a = await createOracleAdapter(oraConn, { pool });
     const r = await a.previewRows('emp', 9999);
-    expect(pool.connObj.execute.mock.calls[0]![0] as string).toContain('OFFSET :o ROWS FETCH NEXT :n ROWS ONLY');
-    expect(pool.connObj.execute.mock.calls[0]![1]).toEqual([0, 500]);
     expect(r.rows).toEqual([[1]]);
     await a.previewRows('emp', 10, undefined, 20);
-    expect(pool.connObj.execute.mock.calls[1]![0] as string).toContain('OFFSET :o ROWS FETCH NEXT :n ROWS ONLY');
-    expect(pool.connObj.execute.mock.calls[1]![1]).toEqual([20, 10]);
+    const calls = pool.connObj.execute.mock.calls.filter((c) => !/v\$version/i.test(String(c[0])));
+    expect(calls[0]![0] as string).toContain('OFFSET :o ROWS FETCH NEXT :n ROWS ONLY');
+    expect(calls[0]![1]).toEqual([0, 500]);
+    expect(calls[1]![0] as string).toContain('OFFSET :o ROWS FETCH NEXT :n ROWS ONLY');
+    expect(calls[1]![1]).toEqual([20, 10]);
   });
   it('BLOB 按 fetchAsBuffer 全局转换 → normalizeCell 出 0x hex（不再走失效的 fetchInfo）', async () => {
     const blob = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
@@ -475,15 +483,26 @@ describe('Oracle/DM countRows/searchRows（浏览计数与内容搜索）', () =
 
   it('oracle searchRows：谓词 + OFFSET :o/:n 绑定（模式绑定在前），走 rowsToQueryResult', async () => {
     const pool = makeOraPool();
-    pool.connObj.execute
-      .mockResolvedValueOnce({ rows: [], metaData: [{ name: 'ID' }], rowsAffected: 0 })
-      .mockResolvedValueOnce({ rows: [{ ID: 1 }], metaData: [{ name: 'ID' }], rowsAffected: 0 });
+    pool.connObj.execute.mockImplementation(async (sqlArg?: string) => {
+      const sqlText = String(sqlArg ?? '');
+      // 按语句分派，避免依赖调用顺序：方言探测 → 计数 → 数据
+      if (/v\$version/i.test(sqlText)) {
+        return { rows: [{ BANNER: 'Oracle Database 19c Enterprise Edition Release 19.0.0.0.0 - Production' }], metaData: [{ name: 'BANNER' }], rowsAffected: 0 };
+      }
+      if (/COUNT\(\*\)/i.test(sqlText)) {
+        return { rows: [{ N: 3 }], metaData: [{ name: 'N' }], rowsAffected: 0 };
+      }
+      return { rows: [{ ID: 1 }], metaData: [{ name: 'ID' }], rowsAffected: 0 };
+    });
     const a = await createOracleAdapter(oraConn, { pool });
     const r = await a.searchRows!('emp', 'bob', 10, undefined, 20);
-    expect(pool.connObj.execute.mock.calls[1]![0] as string).toBe(
+    const calls = pool.connObj.execute.mock.calls.filter((c) => !/v\$version/i.test(String(c[0])));
+    // 先有一次 WHERE 1=0 的列清单往返，取真正带谓词的数据查询
+    const dataCall = calls.find((c) => String(c[0]).includes('LIKE UPPER(:b1)'))!;
+    expect(dataCall[1-1] ? (dataCall[0] as string) : '').toBe(
       "SELECT * FROM \"SCOTT\".\"emp\" WHERE (UPPER(TO_CHAR(\"ID\")) LIKE UPPER(:b1) ESCAPE '#') OFFSET :o ROWS FETCH NEXT :n ROWS ONLY",
     );
-    expect(pool.connObj.execute.mock.calls[1]![1]).toEqual(['%bob%', 20, 10]);
+    expect(dataCall[1]).toEqual(['%bob%', 20, 10]);
     expect(r.rows).toEqual([[1]]);
   });
 

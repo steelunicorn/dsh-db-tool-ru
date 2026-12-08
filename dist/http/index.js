@@ -491,7 +491,10 @@ function readBody(req) {
 function send(res, status, body) {
     if (!res.headersSent)
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(body));
+    // bigint → 字符串：JSON 无 bigint 类型，任一适配器的数值（如超精度整数）漏出都会让
+    // 整个响应序列化崩掉（"Do not know how to serialize a BigInt"）——单点兜底，与
+    // lib/transfer.ts 快照「bigint 键转字符串」同口径；字符串化保精度且前端可读
+    res.end(JSON.stringify(body, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
 }
 function sendOk(res, data) {
     send(res, 200, { ok: true, data });

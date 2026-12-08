@@ -277,6 +277,8 @@ export function createMongoTransferReader(raw) {
 }
 export function createMongoTransferWriter(raw, writeMode = 'insert') {
     const { db, M } = raw;
+    /** 装载完成后待应用的 $jsonSchema 校验器（createTable 采集 → afterLoad collMod） */
+    const validators = new Map();
     /** 单列主键列（写为 _id）；复合/无主键返回 undefined（mongo 自动 _id，原主键列按普通字段存） */
     function idColumn(t) {
         const pks = t.columns.filter((c) => c.primaryKey);
@@ -334,12 +336,17 @@ export function createMongoTransferWriter(raw, writeMode = 'insert') {
                     required.push(c.name);
             }
             // MongoDB 官方限制：admin/config/local 等内部库的集合不允许文档校验器
-            // （实测报「Document validators are not allowed ... in the admin internal database」）——
-            // 内部库直接建集合，结构与唯一性约束由写入端 bulkWrite 语义承担
+            //（实测报「Document validators are not allowed ... in the admin internal database」）
             const internal = ['admin', 'config', 'local'].includes(raw.db.databaseName);
-            await db.createCollection(t.name, internal
-                ? {}
-                : {
+            // 建集合不携带验证器：验证器在装载完成后经 collMod 应用（官方 Schema Validation
+            // 文档——validation 只作用于其后的插入/更新）。结构与 $jsonSchema 形态均来自
+            // 50 条抽样推断，装载前强校验会把抽样之外的形态（抽样全有而后续文档缺字段、
+            // 混 BSON 类型）整批拒收——传输丢数据。装载后校验沿用「先装数据后建约束」的
+            // 官方批量装载模式（同 pg 系 afterLoad 序列校准/结构随迁趟），validationAction
+            // 用官方 'warn'：校验器承载结构参考，不拦截装载与目标端后续写入
+            await db.createCollection(t.name, {});
+            if (!internal && (Object.keys(properties).length > 0 || required.length > 0)) {
+                validators.set(t.name, {
                     validator: {
                         $jsonSchema: {
                             bsonType: 'object',
@@ -348,7 +355,17 @@ export function createMongoTransferWriter(raw, writeMode = 'insert') {
                         },
                     },
                     validationLevel: 'strict',
+                    validationAction: 'warn',
                 });
+            }
+        },
+        // 装载完成后应用抽样推断的 $jsonSchema 校验器（collMod 官方形态；失败仅影响
+        // 校验器承载，由调用方隔离记失败清单）
+        afterLoad: async (t) => {
+            const spec = validators.get(t.name);
+            if (spec === undefined)
+                return;
+            await db.command({ collMod: t.name, ...spec });
         },
         writeBatch: async (t, rows) => {
             if (rows.length === 0)

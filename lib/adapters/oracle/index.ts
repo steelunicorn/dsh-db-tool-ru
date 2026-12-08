@@ -9,7 +9,8 @@
  *  - Thick（OCI）模式：fields.ociLibDir / URL ?ociLibDir= 指定 Oracle Instant Client
  *    库目录时，建池前调用 oracledb.initOracleClient（进程级一次性、不可逆，见
  *    ensureOracleClient 注释）。服务器报 NJS-138（Thin 模式不支持其 TNS 协议版本，
- *    常见于 10g/9i 等老服务器）时，这是 Navicat（走 OCI）能连、Thin 模式不能连的场景。
+ *    常见于 10g/9i 等老服务器）时，这是 Navicat（走 OCI）能连、Thin 模式不能连的场景；
+ *    未显式配置 OCI 路径时按默认搜索路径自动回退启用一次（见 createOraPool 注释）。
  *  - 服务名/SID（对齐 Navicat）：fields.serviceType = 'service'（默认，EZConnect
  *    host:port/service）| 'sid'（完整 TNS 描述符 CONNECT_DATA=(SID=…)，老实例常用）。
  *  - CLOB 经全局 fetchAsString 转字符串；BLOB 经全局 fetchAsBuffer 转 Buffer。
@@ -22,12 +23,17 @@
  *  - 标识符默认大写存储：listTables/describeTable 内部统一 toUpperCase 匹配。
  *  - 锁号/密码验证器等常见连接错误转人类可读提示（见 ORA_HINTS）。
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createRequire } from 'node:module';
 import oracledb from 'oracledb';
 import { sqlHead, SQL_READ_HEADS } from '../../guard/index.js';
+import { chmodBestEffort } from '../../store/io.js';
+import { defaultDataDir } from '../../store/index.js';
 import { escapeLikePattern, validPort } from '../sql-shared/common.js';
 import { buildFilterWhereSql, parseBrowseFilters, upperLikeDialect } from '../sql-shared/filters.js';
 import { conciseServerInfo } from '../connect-feedback.js';
+import { discoverLocalInstantClient, ensureManagedInstantClient, ociCandidateDirs, platformLibFile } from './oci-setup.js';
 import type {
   AccessMode,
   AdapterFactory,
@@ -62,8 +68,8 @@ const DDL_KEYWORDS = new Set([
 
 /** 常见 ORA/NJS/DPI 错误 → 人类可读提示 */
 export const ORA_HINTS: ReadonlyArray<[RegExp, string]> = [
-  [/NJS-138/, 'node-oracledb Thin mode does not support this server version (the TNS protocol version is too old; typical for Oracle 10g/9i or some gateways); fill in the Oracle Instant Client (OCI) library directory in the connection\'s "Advanced options" to enable Thick mode and retry (the same path Navicat uses)'],
-  [/NJS-118/, 'Thick (OCI) mode must be enabled before the first Oracle connection in the process: restart the host, then test or use the connection that carries an OCI library path'],
+  [/NJS-138/, 'node-oracledb Thin mode does not support this server version (the TNS protocol version is too old; common on Oracle 10g/9i or some gateways); switch to Thick (OCI): install Oracle Instant Client on this machine (19c is recommended for older servers — a newer client cannot connect to even older servers); once it is on PATH it is enabled automatically, or fill in its library directory in the connection\'s "Advanced options" and restart the host before retrying'],
+  [/NJS-118/, 'Thick (OCI) mode must be enabled before the first Oracle connection in the process: fully quit and restart the DSH desktop app, then retry — after the restart a connection that carries an OCI library path is enabled first, regardless of the order of the other connections'],
   [/DPI-1047/, 'cannot load the Oracle Instant Client (OCI) library: check the OCI library path, that the library bitness matches the host (x64/x86), and that the client version is compatible with the server version'],
   [/ORA-01017/, 'invalid username or password'],
   [/ORA-12154/, 'cannot resolve the service name in the connect string; check connectString / service_name'],
@@ -79,10 +85,11 @@ export const ORA_HINTS: ReadonlyArray<[RegExp, string]> = [
   [/ORA-00904/, 'invalid column name (Oracle stores identifiers in uppercase by default; mind the case)'],
 ];
 
-export function humanizeOraError(e: unknown): Error {
+/** 常见 ORA/NJS/DPI 错误 → 人类可读提示；extra 追加在原始报错之后（如自动回退的诊断） */
+export function humanizeOraError(e: unknown, extra = ''): Error {
   const msg = e instanceof Error ? e.message : String(e);
   const hint = ORA_HINTS.find(([re]) => re.test(msg))?.[1];
-  return new Error(hint ? `Oracle error: ${msg} (hint: ${hint})` : `Oracle error: ${msg}`);
+  return new Error(hint ? `Oracle error: ${msg}${extra} (hint: ${hint})` : `Oracle error: ${msg}${extra}`);
 }
 
 /** 标识符基本校验（引用创建的 Oracle 名字可含任意字符，白名单会误杀）：
@@ -121,6 +128,18 @@ const filterDialect = upperLikeDialect((c) => `"${escIdent(c)}"`, (i) => `:b${i}
 function trunc(s: string, max = CELL_TRUNC): string {
   return s.length > max ? `${s.slice(0, max)}…[truncated, ${s.length} chars total]` : s;
 }
+
+/** 多行驱动报错取首行并限长（作为诊断追记在另一条报错里时保持一行可读） */
+function firstLine(s: string, max = 160): string {
+  const line = s.split('\n', 1)[0] ?? s;
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+/** 插件版本（连接报错诊断里标注，宿主「更新了但没生效」一眼可辨；lib 与 dist 两种布局均在包根两级上） */
+let pluginVersion = '';
+try {
+  pluginVersion = (createRequire(import.meta.url)('../../package.json') as { version?: string }).version ?? '';
+} catch { /* 读不到版本不阻塞连接 */ }
 
 /** 行值规范化为 NormalizedCell（Lob 兜底转字符串并截断） */
 async function normalizeCell(v: unknown): Promise<NormalizedCell> {
@@ -270,8 +289,10 @@ export function resolveOracleConn(conn: ResolvedConnection): ResolvedOraConn {
 
 /**
  * Thick（OCI）模式进程级状态：oracledb.initOracleClient 是模块级一次性、不可逆操作——
- * 启用后进程内所有 Oracle 连接都走 OCI；且一旦建过任何 Thin 连接（驱动加载 thin 协议栈）
- * 再启用会抛 NJS-118。thickLibDir：null=未启用；'' =以默认搜索路径启用；其它=以该 libDir 启用。
+ * 启用后进程内所有 Oracle 连接都走 OCI；且一旦「建成」过任何 Thin 连接（驱动仅在建成时
+ * 置位 thin 已用标记，lib/oracledb.js:737-739/823-825）再启用会抛 NJS-118；失败的建池
+ * 尝试不置位，后续可补启用 thick（无需重启宿主）。thickLibDir：null=未启用；
+ * '' =以默认搜索路径启用；其它=以该 libDir 启用。
  */
 const oraClientState: { thickLibDir: string | null; thinPoolCreated: boolean } = {
   thickLibDir: null,
@@ -289,9 +310,49 @@ export function resetOraClientStateForTest(): void {
   oraClientState.thinPoolCreated = false;
 }
 
+/* ---- thick 优先标记（持久化）：跨宿主重启消除「连接顺序陷阱」 ----
+ * 驱动限制：进程内一旦建成 Thin 连接，就无法再启用 Thick（NJS-118，硬限制）——多 Oracle
+ * 连接时，若其它（新版服务器的）连接先建成 Thin 池，老服务器连接只能重启宿主才能连。
+ * 兜底成功启用过 Thick 的连接，把 libDir 记到数据目录 oci/thick-connections.json；之后
+ * 进程启动后为该连接建池时先按标记启用 Thick（Instant Client 已在本机缓存，秒级完成），
+ * 建连顺序不再影响可用性。标记是机器本地状态，随 oci/ 目录删除即失效。 */
+
+function thickMarkerFile(): string {
+  return path.join(defaultDataDir(), 'oci', 'thick-connections.json');
+}
+
+function readThickMarkers(): Record<string, string> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(thickMarkerFile(), 'utf8')) as unknown;
+    if (raw === null || typeof raw !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeThickMarker(connId: string, libDir: string): void {
+  try {
+    const markers = readThickMarkers();
+    if (markers[connId] === libDir) return;
+    markers[connId] = libDir;
+    const file = thickMarkerFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(markers), { mode: 0o600 });
+    chmodBestEffort(file, 0o600);
+  } catch {
+    // 标记写失败不影响本次连接（下次兜底再写）
+  }
+}
+
 /**
- * 启用 Thick（OCI）模式（幂等）：ociLibDir 相同直接跳过；不同 libDir / 已建过 thin 池时
- * 抛带行动指引的中文错误（比驱动的 NJS-090/NJS-118 原文更可操作）。必须在 createPool 之前调用。
+ * 启用 Thick（OCI）模式（幂等）：libDir 相同（含同为 '' 的默认搜索路径）直接跳过；
+ * 不同 libDir / 已建成过 thin 池时抛带行动指引的中文错误（比驱动的 NJS-090/NJS-118
+ * 原文更可操作）。必须在 createPool 之前调用。
  */
 export function ensureOracleClient(libDir: string, driver: OraClientDriverLike = oracledb): void {
   if (oraClientState.thickLibDir !== null) {
@@ -299,10 +360,12 @@ export function ensureOracleClient(libDir: string, driver: OraClientDriverLike =
     throw new Error(`Oracle Thick (OCI) mode is already enabled with a different OCI library path (enabled: ${oraClientState.thickLibDir === '' ? 'default search path' : oraClientState.thickLibDir}); it can be enabled only once per process — use the same path or restart the host`);
   }
   if (oraClientState.thinPoolCreated) {
-    throw new Error('This process has already created a Thin mode connection, so Thick (OCI) mode can no longer be enabled (driver limitation NJS-118); restart the host and use the connection with an OCI library path before any other Oracle connection');
+    throw new Error('This process has already created a Thin mode connection, so Thick (OCI) mode can no longer be enabled (driver limitation NJS-118); fully quit and restart the DSH desktop app, then retry: after the restart a connection that carries an OCI library path is enabled first, regardless of the order of the other connections');
   }
   try {
-    driver.initOracleClient({ libDir });
+    // 空串 = 不带 libDir 调用：驱动按默认搜索路径（PATH/LD_LIBRARY_PATH）定位 Instant Client
+    if (libDir === '') driver.initOracleClient();
+    else driver.initOracleClient({ libDir });
   } catch (e) {
     // DPI-1047（库无法加载）等：统一加行动指引；NJS-118 兜底（驱动侧的 thin 状态对我们不可见）
     throw humanizeOraError(e);
@@ -330,27 +393,114 @@ function nextPoolAlias(conn: ResolvedConnection): string {
   return `dsh-ora-${conn.meta.id}-${++poolSeq}`;
 }
 
+/** 建池参数（别名逐次生成：失败重试路径也各自唯一，不抢占 getPool() 的 'default'） */
+function oraPoolAttrs(conn: ResolvedConnection, r: ResolvedOraConn): oracledb.PoolAttributes {
+  return {
+    user: r.user,
+    password: r.password,
+    connectString: r.connectString,
+    poolAlias: nextPoolAlias(conn),
+    poolMin: 1,
+    poolMax: 10,
+    poolTimeout: 60,
+  };
+}
+
 /** 建池（连接串解析、thick/thin 模式、池参数与别名单点维护，供适配器与数据传输入口共用） */
 async function createOraPool(conn: ResolvedConnection): Promise<oracledb.Pool> {
-  const { user, password, connectString, ociLibDir } = resolveOracleConn(conn);
-  // Thick（OCI）初始化必须发生在 createPool 之前：thin 协议栈在首次建池时加载，
-  // 一旦加载（哪怕建池失败），后续 initOracleClient 会被驱动以 NJS-118 拒绝
-  if (ociLibDir !== undefined) ensureOracleClient(ociLibDir);
+  const resolved = resolveOracleConn(conn);
+  // Thick（OCI）初始化必须发生在 createPool 之前：驱动只允许在「建成过 thin 连接」之前启用
+  // thick，显式路径在此先行启用，避免任何 thin 建池尝试抢先
+  if (resolved.ociLibDir !== undefined) {
+    ensureOracleClient(resolved.ociLibDir);
+    try {
+      return await oracledb.createPool(oraPoolAttrs(conn, resolved));
+    } catch (e) {
+      throw humanizeOraError(e);
+    }
+  }
+  // thick 优先标记：该连接兜底成功启用过 Thick 时，重启宿主后也先启用再建池——
+  // 消除「其它 Oracle 连接先建成 Thin 池 → 本连接被驱动锁死在 Thin（NJS-118）」的顺序陷阱
+  const marked = readThickMarkers()[conn.meta.id];
+  let thickPre = oraClientState.thickLibDir !== null;
+  if (marked !== undefined && !thickPre) {
+    try {
+      ensureOracleClient(marked);
+      thickPre = true;
+    } catch {
+      // 标记失效（Instant Client 目录被删等）：清掉标记，按常规 thin → 兜底流程走
+      try { fs.rmSync(thickMarkerFile(), { force: true }); } catch { /* 尽力而为 */ }
+    }
+  }
   try {
-    return await oracledb.createPool({
-      user,
-      password,
-      connectString,
-      poolAlias: nextPoolAlias(conn),
-      poolMin: 1,
-      poolMax: 10,
-      poolTimeout: 60,
-    });
+    const pool = await oracledb.createPool(oraPoolAttrs(conn, resolved));
+    // 与驱动 NJS-118 语义对齐（oracledb 26 lib/oracledb.js:737-739/823-825：thin 已用标记
+    // 仅在建成时置位，:871-873 据此拒绝 initOracleClient）——只有 thin 池「建成」才封死本进程
+    // 后续 thick；失败尝试（如 NJS-138/ORA-01017）驱动并未置位该标记，下面的回退与用户补填
+    // OCI 路径后的同进程重测都不需要重启宿主。预启用 thick 的建池是 thick 池，不置位
+    if (!thickPre) oraClientState.thinPoolCreated = true;
+    return pool;
   } catch (e) {
+    // NJS-138 兜底（自动重试边界对齐 SQL Server 强制加密 / 达梦 DES_CFB：只重试一次、
+    // 只针对一种特征原因、显式参数不干预）：thin 模式被老服务器 TNS 协议拒绝、连接未显式
+    // 配置 OCI 路径、本进程尚未启用 thick 时，按序尝试零配置出口——① 系统默认搜索路径
+    // （PATH/LD_LIBRARY_PATH）；② 插件自动下载官方 Instant Client 到数据目录 oci/（见
+    // oci-setup.ts，多机用户免逐台安装，下载一次长期复用）。任一出口启用成功即重试一次建池，
+    // 并把该连接记入 thick 优先标记（重启宿主后优先启用，消除连接顺序陷阱）；全部失败保留
+    // 原始 NJS-138 与行动指引，把各出口失败原因追记为诊断，不覆盖真实错误。
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.includes('NJS-138') && oraClientState.thickLibDir === null) {
+      const failures: string[] = [];
+      let libDir: string | undefined;
+      try {
+        ensureOracleClient('');
+        libDir = oraClientState.thickLibDir ?? '';
+      } catch (e2) {
+        failures.push(firstLine(e2 instanceof Error ? e2.message : String(e2)));
+        // ② 本机发现：用户已装的客户端（含 Navicat 自带 OCI——「Navicat 的方式」的本机复用，
+        // 不涉及再分发），零网络依赖
+        const found = discoverLocalInstantClient(ociCandidateDirs(), platformLibFile());
+        if (found !== undefined) {
+          libDir = found;
+          try {
+            ensureOracleClient(found);
+          } catch (e3) {
+            // 顺序陷阱（thin 已占用）等启用失败：目录真实可用，写标记供重启后自动直连
+            failures.push(firstLine(e3 instanceof Error ? e3.message : String(e3)));
+          }
+        } else {
+          // ③ 官方自动下载
+          const managed = await ensureManagedInstantClient();
+          if ('libDir' in managed) {
+            libDir = managed.libDir;
+            try {
+              ensureOracleClient(managed.libDir);
+            } catch (e4) {
+              failures.push(firstLine(e4 instanceof Error ? e4.message : String(e4)));
+            }
+          } else {
+            failures.push(managed.error);
+          }
+        }
+      }
+      if (libDir !== undefined && oraClientState.thickLibDir !== null) {
+        // 已启用：写 thick 优先标记（重启宿主后不受连接顺序影响）并重试建池
+        writeThickMarker(conn.meta.id, libDir);
+        try {
+          return await oracledb.createPool(oraPoolAttrs(conn, resolved));
+        } catch {
+          // 启用成功但回退建池仍失败（罕见）：只报原始 NJS-138
+          throw humanizeOraError(e);
+        }
+      }
+      if (libDir !== undefined) {
+        // 候选目录在手但启用被顺序陷阱拦下（thin 已占用）：写标记 + 明确重启指引
+        writeThickMarker(conn.meta.id, libDir);
+        throw humanizeOraError(e, `（插件 v${pluginVersion || '?'}；本连接需要 Thick（OCI）模式连接老服务器，而本进程已有 Thin 连接占用（驱动限制，两者互斥）。已记下该连接：重启宿主后将自动以 Thick 直连，无需再关心其它连接的先后顺序。发现并使用的 Instant Client 目录：${libDir}）`);
+      }
+      throw humanizeOraError(e, `（插件 v${pluginVersion || '?'}；已自动尝试启用 Thick（OCI）：系统 PATH 与本机已装客户端均未找到，官方 Instant Client 自动下载也未完成——${failures.join('；')}）`);
+    }
     throw humanizeOraError(e);
-  } finally {
-    // 保守标记：仅统计 thin 建池尝试（成败都算）；thick 池不影响该标记
-    if (ociLibDir === undefined) oraClientState.thinPoolCreated = true;
   }
 }
 
@@ -450,6 +600,36 @@ export async function createOracleAdapter(
       execOpts,
     ));
     return (r.metaData ?? []).map((m) => String(m.name));
+  }
+
+  /* ---- 老服务器兼容：分页按服务器版本自适应 ----
+   * OFFSET/FETCH 语法是 Oracle 12.1 才引入的；11g 及更早（正是会触发 NJS-138 的那批
+   * 老服务器）执行浏览翻页会报 ORA-00933。按 v$version 探测主版本：<12 走经典 ROWNUM
+   * 包裹分页（offset/limit 源自内部钳制整数，内联无注入面），否则维持现状。探测失败
+   * （v$version 不可读）按现代处理，保持既有行为。 */
+  let pageModern: boolean | undefined;
+
+  async function serverSupportsFetchFirst(): Promise<boolean> {
+    if (pageModern !== undefined) return pageModern;
+    try {
+      const r = await withConn((c) => c.execute('SELECT banner FROM v$version WHERE ROWNUM = 1', [], execOpts));
+      const row = (r.rows as Record<string, unknown>[] | undefined)?.[0];
+      const banner = row ? String(Object.values(row)[0] ?? '') : '';
+      const major = Number(/Release (\d+)\./.exec(banner)?.[1] ?? 0);
+      pageModern = major >= 12;
+    } catch {
+      pageModern = true;
+    }
+    return pageModern;
+  }
+
+  /** 分页包裹：modern = OFFSET/FETCH 绑定；老服务器 = ROWNUM 包裹（内联钳制整数） */
+  function paged(base: string, offset: number, limit: number, modern: boolean): { sql: string; binds: unknown[] } {
+    if (modern) return { sql: `${base} OFFSET :o ROWS FETCH NEXT :n ROWS ONLY`, binds: [offset, limit] };
+    return {
+      sql: `SELECT * FROM (SELECT t_.*, ROWNUM rn_ FROM (${base}) t_ WHERE ROWNUM <= ${offset + limit}) WHERE rn_ > ${offset}`,
+      binds: [],
+    };
   }
 
   const adapter: AdapterWithTx = {
@@ -560,8 +740,7 @@ export async function createOracleAdapter(
         // 注释同源 ALL_TAB_COMMENTS（视图注释也存此表），LEFT JOIN 不放大行数。
         // 回收站表（BIN$ 前缀）与 IOT 溢出段（SYS_IOT_OVER_<object_id>，ALL_TABLES IOT_TYPE='IOT_OVERFLOW'）
         // 不是可浏览/可传输的用户表，过滤防误选；11g 及更早不支持 FETCH FIRST，见 listTables 的分页兼容。
-        const r = await withConn((c) => c.execute(
-             `SELECT name, obj_type, comments FROM (
+        const inner = `SELECT name, obj_type, comments FROM (
              SELECT t.table_name AS name, 'TABLE' AS obj_type, c.comments AS comments
              FROM all_tables t
              LEFT JOIN all_tab_comments c ON c.owner = t.owner AND c.table_name = t.table_name
@@ -573,10 +752,11 @@ export async function createOracleAdapter(
              FROM all_views v
              LEFT JOIN all_tab_comments cv ON cv.owner = v.owner AND cv.table_name = v.view_name
              WHERE v.owner = :owner
-           ) ORDER BY name FETCH FIRST 500 ROWS ONLY`,
-          [owner, owner],
-          execOpts,
-        ));
+           ) ORDER BY name`;
+        // 12.1+ 用 FETCH FIRST；11g 及更早（老服务器）FETCH 语法报 ORA-00933，走 ROWNUM 包裹
+        const modern = await serverSupportsFetchFirst();
+        const sql = modern ? `${inner} FETCH FIRST 500 ROWS ONLY` : `SELECT name, obj_type, comments FROM (${inner}) WHERE ROWNUM <= 500`;
+        const r = await withConn((c) => c.execute(sql, [owner, owner], execOpts));
         const rows = (r.rows as Record<string, unknown>[] | undefined) ?? [];
         return rows.map((row) => {
           const comment = row.COMMENTS;
@@ -651,11 +831,9 @@ export async function createOracleAdapter(
       const n = Math.max(1, Math.min(Math.floor(limit) || 20, ROWS_MAX));
       const off = Math.max(0, Math.floor(offset ?? 0) || 0);
       try {
-        const r = await withConn((c) => c.execute(
-          `SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" OFFSET :o ROWS FETCH NEXT :n ROWS ONLY`,
-          [off, n],
-          execOpts,
-        ));
+        const modern = await serverSupportsFetchFirst();
+        const { sql, binds } = paged(`SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}"`, off, n, modern);
+        const r = await withConn((c) => c.execute(sql, binds, execOpts));
         const rows = (r.rows as Record<string, unknown>[] | undefined) ?? [];
         const columns = (r.metaData ?? []).map((m) => m.name);
         const normRows: NormalizedCell[][] = [];
@@ -703,11 +881,9 @@ export async function createOracleAdapter(
       try {
         const cols = await searchColumnNames(owner, tab);
         if (cols.length === 0) return { columns: [], rows: [], rowCount: 0 };
-        const r = await withConn((c) => c.execute(
-          `SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" WHERE ${searchWhereSql(cols)} OFFSET :o ROWS FETCH NEXT :n ROWS ONLY`,
-          [...cols.map(() => likePattern(keyword)), off, n],
-          execOpts,
-        ));
+        const modern = await serverSupportsFetchFirst();
+        const { sql, binds } = paged(`SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" WHERE ${searchWhereSql(cols)}`, off, n, modern);
+        const r = await withConn((c) => c.execute(sql, [...cols.map(() => likePattern(keyword)), ...binds], execOpts));
         return await rowsToQueryResult(r);
       } catch (e) {
         throw humanizeOraError(e);
@@ -723,11 +899,9 @@ export async function createOracleAdapter(
         const conds = parseBrowseFilters(filters);
         if (conds.length === 0) return { columns: [], rows: [], rowCount: 0 };
         const { where, params } = buildFilterWhereSql(conds, logic, filterDialect, logics);
-        const r = await withConn((c) => c.execute(
-          `SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" WHERE ${where} OFFSET :o ROWS FETCH NEXT :n ROWS ONLY`,
-          [...params, off, n],
-          execOpts,
-        ));
+        const modern = await serverSupportsFetchFirst();
+        const { sql, binds } = paged(`SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" WHERE ${where}`, off, n, modern);
+        const r = await withConn((c) => c.execute(sql, [...params, ...binds], execOpts));
         return await rowsToQueryResult(r);
       } catch (e) {
         throw humanizeOraError(e);

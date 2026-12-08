@@ -191,6 +191,7 @@ Both are contracts of the official right sidebar and are easily mistaken for plu
 | Read-only enforcement | MySQL / PostgreSQL use session-level `SET TRANSACTION READ ONLY`; SQL Server degrades to five application-level gates |
 | Transport encryption | Plaintext first, upgrading only when the server insists; see "Transport encryption" |
 | Error redaction | When connection-string parsing fails, userinfo in the error text is redacted; plaintext passwords are never echoed |
+| Downloads | The Oracle Instant Client auto-download only touches hard-coded official `download.oracle.com` https addresses, and only fires when thin mode is rejected by an old server and no usable local client exists; the trust anchor is Oracle CDN TLS, with no extra hash verification |
 | Script isolation | Separate child process + vm sandbox + 60-second hard kill + only the db handle injected |
 
 **The database-level allowlist is one more gate, ordered after the project grant and after the read-only check**: a write on an ro grant still fails as read-only, not as "database not granted", and a mismatch is rejected without opening a connection to that database.
@@ -225,6 +226,8 @@ If the `dsh` command is not on PATH in the desktop app, open the menu bar and cl
 
 **About oracledb**: its install script is blocked by pnpm by default, so the first install reports a failure. Click **Allow these scripts and retry** in the DSH plugin installation UI — the script only checks the Node version and prints a banner, and the approval persists in the profile.
 
+**Oracle Instant Client auto-download**: when connecting to an old server whose TNS protocol is too low (NJS-138) and no usable client exists locally, the plugin automatically downloads the 19c Instant Client basiclite from Oracle's official address (download.oracle.com, no login) into the data directory `oci/` and enables Thick (OCI) mode. One download per machine, reused afterwards — no per-machine manual installation. The auto-download honors the `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` environment variables (local-proxy setups). Covers platforms for which Oracle publishes a 19c client (Windows / Linux x64, Linux arm64, macOS x64; Apple Silicon has no 19c client and is not covered); Windows needs the VC++ 2017+ runtime installed. Thick mode floors — client version 19, server version 11.2 — are set by the driver and the interoperability matrix; older servers still require a manually provided matching client.
+
 **Where the frontend mounts**: the database panel mounts on DSH's built-in right sidebar; no extra sidebar plugin is needed. `dsh.client.inject` already declares `@deepseek-ai/dsh-client-ui-sidebar-right` as a load prerequisite.
 
 ---
@@ -240,6 +243,7 @@ If the `dsh` command is not on PATH in the desktop app, open the menu bar and cl
 | `grants.json` | Project grants (normalized path → connId → ro / rw, optionally with a database-level allowlist) |
 | `transfer-config.json` | 0600, per-project connection and option config for the transfer page |
 | `audit.jsonl` | Append-only audit log, one JSON object per line |
+| `oci/` | Auto-downloaded Oracle Instant Client and thick-connection preference marker (for Thick connections to old servers; delete the directory any time — the next connection re-downloads) |
 
 `transfer-log.jsonl` (transfer process log and history) sits alongside. Path resolution priority: explicit injection (tests) > `DSH_DB_TOOL_DIR` > `<My Documents>/DSH`. On Windows "My Documents" is resolved through the Shell API and follows redirection (OneDrive etc.); elsewhere it uses `XDG_DOCUMENTS_DIR` or `~/Documents`. Data from older versions stored under `$DSH_HOME/db-tool/` is migrated file-by-file on first start (skipped when the target exists; old files are kept).
 

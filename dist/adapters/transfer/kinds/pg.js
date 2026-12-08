@@ -1,9 +1,13 @@
 import { pgCfgWithDatabase, pgLikePoolCfg } from '../../sql-shared/pg-like.js';
 import { assertIdent, quoteIdent } from '../../sql-shared/common.js';
 import { safeDefaultExpr } from '../model.js';
-/** information_schema data_type → 中间类型 */
+/** information_schema data_type → 中间类型（base 取首词去显示宽度；
+ *  数组类型（data_type='ARRAY' 或带 [] 后缀）归 json——中间模型无数组形态，
+ *  与 mongo.ts 的 object/array 同口径以 JSON 字符串承载） */
 export function pgTypeToMid(dataType) {
     const t = dataType.toLowerCase();
+    if (t === 'array' || t.endsWith('[]'))
+        return 'json';
     if (t === 'smallint' || t === 'integer')
         return 'int';
     if (t === 'bigint')
@@ -57,12 +61,21 @@ export function toPgBind(c) {
         return c.toString();
     return c;
 }
-/** 单元格保真：pg 的 Date → ISO 字符串（datetime/timestamptz 统一 ISO 流转） */
-function materialize(v) {
+/** 单元格保真（读端统一出口）：
+ *  - Date → ISO 字符串（timestamptz 默认解析路径，绝对时刻语义正确）；
+ *  - 对象/数组 → JSON 字符串：中间模型无 object/array 形态（与 mongo.ts 同口径）。
+ *    pg 驱动默认把 json/jsonb、复合类型、数组列解析成 JS 对象/数组——不归一会让
+ *    sqlite（绑定报错）/oracle（绑定报错）/mysql（[object Object] 形错值）等写端
+ *    交叉失败或静默错值；字符串化后 pg 目标 json 列经隐式转换复原，语义不变。
+ *  - date/timestamp 列的墙钟文本由传输池类型解析器保持原样（见 openPgLikePool），
+ *    不经 JS Date 通道。 */
+export function pgMaterializeCell(v) {
     if (v === null || v === undefined)
         return null;
     if (v instanceof Date)
         return v.toISOString();
+    if (typeof v === 'object' && !(v instanceof Uint8Array))
+        return JSON.stringify(v);
     return v;
 }
 /** 字符串字面量转义（COMMENT ON 等 DDL 内联用） */
@@ -99,7 +112,7 @@ export function createPgTransferReader(kind, pool, schema) {
     };
     const describe = async (table) => {
         const tbl = table;
-        const rows = await q(`SELECT column_name, data_type, is_nullable, column_default, character_maximum_length,
+        const rows = await q(`SELECT column_name, data_type, udt_name, is_nullable, column_default, character_maximum_length,
               numeric_precision, numeric_scale
        FROM information_schema.columns
        WHERE table_schema = $1 AND table_name = $2
@@ -130,10 +143,14 @@ export function createPgTransferReader(kind, pool, schema) {
         const columns = rows.map((r) => {
             const name = String(r.column_name);
             const autoByDefault = typeof r.column_default === 'string' && /nextval\(/i.test(r.column_default);
+            const dataType = String(r.data_type);
+            // 数组列在 information_schema 里 data_type='ARRAY'（udt_name 为 '_<元素类型>'）：
+            // 两种形态都归 json（中间模型无数组形态）
+            const isArray = dataType.toLowerCase() === 'array' || String(r.udt_name ?? '').startsWith('_');
             return {
                 name,
-                midType: pgTypeToMid(String(r.data_type)),
-                sourceType: String(r.data_type),
+                midType: isArray ? 'json' : pgTypeToMid(dataType),
+                sourceType: dataType,
                 nullable: r.is_nullable === 'YES',
                 primaryKey: pkSet.has(name),
                 autoIncrement: autoByDefault || autoSet.has(name),
@@ -203,12 +220,12 @@ export function createPgTransferReader(kind, pool, schema) {
                 params = [limit, cursor.offset];
             }
             const rows = await q(sql, params);
-            return rows.map((r) => t.columns.map((c) => materialize(r[c.name])));
+            return rows.map((r) => t.columns.map((c) => pgMaterializeCell(r[c.name])));
         },
         keyAt: async (table, column, offset) => {
             const rows = await q(`SELECT ${quoteIdent(assertIdent(column, 'shard key'))} AS k FROM ${quoteIdent(schema)}.${quoteIdent(assertIdent(table, 'table name'))}
          ORDER BY ${quoteIdent(assertIdent(column, 'shard key'))} LIMIT 1 OFFSET $1`, [offset]);
-            return materialize(rows[0]?.k ?? null);
+            return pgMaterializeCell(rows[0]?.k ?? null);
         },
         // 结构随迁：二级索引（排除主键约束索引；表达式/部分索引与非 btree 特型不进清单——
         // 无法无损映射到目标方言，宁缺毋滥）
@@ -452,7 +469,11 @@ export function createPgTransferWriter(kind, pool, schema, writeMode = 'insert')
                     .filter((c) => !c.primaryKey)
                     .map((c) => `${quoteIdent(c.name)} = EXCLUDED.${quoteIdent(c.name)}`)
                     .join(', ');
-                action = ` ON CONFLICT (${pkCols.join(', ')}) DO UPDATE SET ${updaters}`;
+                // 全主键表（所有列都在主键里）无列可更新——DO UPDATE SET 空集合是语法错误；
+                // 冲突行的键即全行，保持原行与 replace（覆盖后值相同）语义一致
+                action = updaters.length > 0
+                    ? ` ON CONFLICT (${pkCols.join(', ')}) DO UPDATE SET ${updaters}`
+                    : ` ON CONFLICT (${pkCols.join(', ')}) DO NOTHING`;
             }
             const tbl = `${quoteIdent(schema)}.${quoteIdent(table.name)}`;
             const colList = cols.map((c) => quoteIdent(c.name)).join(', ');
@@ -495,6 +516,18 @@ export function createPgTransferWriter(kind, pool, schema, writeMode = 'insert')
  *  max 4 面向分片并行，避免占满服务器连接 */
 async function openPgLikePool(kind, driver, rc) {
     const { cfg } = await pgLikePoolCfg(kind, driver, rc, 4);
+    // 传输池按 pg 官方 Client types 配置面注入解析覆盖：date（OID 1082）与 timestamp
+    // （1114）保持服务器原文（墙钟文本）。驱动默认解析按插件进程时区解释无时区墙钟
+    // （pg-types parseDate 用本地时区构造 Date），源服务器时区 ≠ 插件时区时墙钟静默平移
+    // （date 列在东八区宿主上跨天）——文本保真后不经 JS Date 通道，写端按列类型隐式转换。
+    // timestamptz（1184）保持默认解析：绝对时刻语义正确（ISO 流转）。驱动无 types 导出
+    // （测试桩/老 fork）不做覆盖，维持默认行为。
+    if (typeof driver.types?.getTypeParser === 'function') {
+        const fallback = driver.types.getTypeParser.bind(driver.types);
+        cfg.types = {
+            getTypeParser: (oid, format) => oid === 1082 || oid === 1114 ? ((v) => v) : fallback(oid, format),
+        };
+    }
     // pgLocate 跨库时覆盖的 fields.database 必须经 pgCfgWithDatabase 生效：驱动
     // ConnectionParameters 按 Object.assign({}, config, parse(connectionString)) 合并，
     // 直接叠加 database 字段会被 URL 里的原库名覆盖（静默连回原连接的库）
