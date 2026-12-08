@@ -98,6 +98,8 @@ A user message may carry a reference inserted from the Data panel: \`@database:<
 - **URL escapes**: \`%XX\` inside a segment (an encoded space or \`/\`) must be decoded before it is passed as a parameter.
 - **Read live data**: a reference is only a pointer, not ready-made structure or rows — call \`schema\` when the shape is unclear, and \`query\` (SELECT the column) or \`preview\` for values.
 - Grants and confirmations are unchanged: a reference never bypasses the project's ro/rw grant or the dangerous-operation confirmation flow.
+- **\`@row:\` points at one row**: the last segment is a primary-key condition (\`col=value\`, several conditions joined by \`&\`). Locate the table by the \`@db:\` rules and read that row with \`query\`: build \`WHERE <col> = ?\` for every condition and pass the values as bound parameters. A \`@row:\` reference is the locator of the row that was open, not a snapshot of its values — the row may have changed or been deleted.
+- \`@row:\` tokens show up together with the other references (\`@database:\`, \`@db:\`, \`@col:\`) and are listed the same way in the header line above.
 
 Permission model (must be respected):
 - For the current project every connection is granted either ro (read-only) or rw (read/write); all business operations on a connection without a grant are rejected.

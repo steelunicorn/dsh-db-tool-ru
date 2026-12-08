@@ -169,13 +169,14 @@ DatabaseManager({ action: "export_to_file", conn_id: "c1",
                   path: "fn/pdt_income_storageobject_t.sql", create_dirs: true })
 ```
 
-数据浏览面板可把当前库/表/列以引用记号插入对话输入框（对话中渲染为引用 chip）：
+数据浏览面板可把当前库/表/列/行以引用记号插入对话输入框（对话中渲染为引用 chip）：
 
 - **库引用**：对象树库行或面包屑库段的常显 @ 图标点击即插入 `@database:<连接id>/<库名>`。
 - **表引用**：对象树表行或面包屑表名的常显 @ 图标点击即插入 `@db:<连接id>/<库名>[/<模式>]/<表名>`。
 - **字段引用**：结构页**双击字段行**（或行内 @ 按钮）、数据预览**双击列头**（或列头 @ 按钮）即插入 `@col:<连接id>/<库名>[/<模式>]/<表名>/<列名>`。
+- **行引用**：数据预览点开任一单元格后的详情栏 @ 图标点击即插入 `@row:<连接id>/<库名>[/<模式>]/<表名>/<主键条件>`，主键条件为 `列=值`（多列用 `&` 连接；mongo 取 `_id`，无主键表/Redis/主键值被截断或 BLOB 时不产生行引用）。
 
-用户消息出现这三类记号时按以下约定处理：
+用户消息出现这四类记号时按以下约定处理：
 
 - `sql` and `path` are required; `path` must be a **relative path inside the project directory** (the project directory is the authorization key); absolute paths, `..`, drive letters, `CON` and the like are all rejected.
 - `format`: `text` (default, requires 1 row × 1 column, the value is written verbatim, newlines are not normalized and no `\n` is appended), `json` (`JSON.stringify(rows, null, 2)` + trailing newline), `csv` (column-name header + RFC 4180, `\r\n`). Encoding is UTF-8 without BOM.
@@ -408,4 +409,6 @@ A user message may carry a reference inserted from the Data panel: `@database:<c
 - **URL escapes**: `%XX` inside a segment (an encoded space or `/`) must be decoded before it is passed as a parameter.
 - **Read live data**: a reference is only a pointer, not ready-made structure or rows — call `schema` when the shape is unclear, and `query` (SELECT the column) or `preview` for values.
 - Grants and confirmations are unchanged: a reference never bypasses the project's ro/rw grant or the dangerous-operation confirmation flow.
+- **`@row:` points at one row**: the last segment is a primary-key condition (`col=value`, several conditions joined by `&`). Locate the table by the `@db:` rules and read that row with `query`: build `WHERE <col> = ?` for every condition and pass the values as bound parameters. A `@row:` reference is the locator of the row that was open, not a snapshot of its values — the row may have changed or been deleted.
+- `@row:` tokens show up together with the other references (`@database:`, `@db:`, `@col:`) and are listed the same way in the header line above.
 
