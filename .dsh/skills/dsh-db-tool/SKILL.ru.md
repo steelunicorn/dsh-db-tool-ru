@@ -1,11 +1,12 @@
 ---
 name: dsh-db-tool
-description: "Навык разработки dsh-db-tool-ru — TypeScript-плагина DSH, который предоставляет инструмент DatabaseManager для работы с базами данных. Используйте его при разработке, добавлении и изменении девяти адаптеров баз данных (mysql/postgresql/oracle/sqlite/dmdb/gaussdb/mongodb/redis/sqlserver), при написании кода, зависящего от диалекта SQL, при реализации и отладке переноса данных, при обработке различий между базами (кавычки в идентификаторах, пакетная запись, человекочитаемые ошибки) и при изменении API-маршрутов и конфигурации store в этом репозитории."
+description: "Навык разработки dsh-db-tool-ru (TypeScript-плагин DSH, предоставляющий инструмент DatabaseManager для работы с базами данных). Применяется при разработке, добавлении и изменении девяти адаптеров баз данных (mysql/postgresql/oracle/sqlite/dmdb/gaussdb/mongodb/redis/sqlserver), при написании кода, зависящего от диалекта SQL, при реализации и отладке переноса данных, при обработке различий между базами (кавычки в идентификаторах, пакетная запись, человекочитаемые ошибки) и при изменении API-маршрутов и конфигурации store в этом репозитории. Также применяется для работы над интерфейсом client/client.js (три словаря, спецификации на уровне исходников, скриншоты предпросмотра), для поддержки групп и override Dependabot с пересборкой vendor-бандлов, для переноса коммитов upstream и для пересборки и установки бандла плагина в профиль DSH."
+disable-model-invocation: false
 ---
 
 # Навык разработки dsh-db-tool
 
-> Языки: [English](SKILL.md) · [简体中文](SKILL.zh.md)
+> Языки: [English](SKILL.md) · русский (этот файл) · [简体中文](SKILL.zh.md)
 
 ## Карта модулей
 
@@ -20,7 +21,7 @@ description: "Навык разработки dsh-db-tool-ru — TypeScript-пл
 | `lib/adapters/index.ts` | Единая точка входа `getAdapter(kind)`; отсутствующий драйвер единообразно приводит к `driverMissingError(kind, cause?)` |
 | `lib/adapters/<kind>/index.ts` | Адаптеры диалектов: mysql, postgresql, oracle, sqlite, dmdb, gaussdb, mongodb, redis, sqlserver (девять баз данных, реестр в `LOADERS` из `lib/adapters/index.ts`) |
 | `lib/adapters/types.ts` | Единый контракт адаптера `DatabaseAdapter`: `query`/`execute`/`listDatabases`/`listTables`/`describeTable`/`previewRows`/`testConnect`/`close`, необязательные `listSchemas?`/`searchTables?`/`tx?` |
-| `lib/adapters/sql-shared/common.ts` | Общие утилиты SQL: `assertIdent`, `quoteIdent`, `clampLimit`, `clampOffset`, `normalizeCell`, `humanize` (горячая точка с высокой входящей связностью — перед изменением проверьте всех вызывающих) |
+| `lib/adapters/sql-shared/common.ts` | Общие утилиты SQL: `assertIdent`, `quoteIdent`, `clampLimit`, `clampOffset`, `normalizeCell`, `humanize` (горячая точка с высокой входящей связностью — перед изменением проверять всех вызывающих) |
 | `lib/adapters/sql-shared/pg-like.ts` | Общая реализация для PostgreSQL/GaussDB: `normalizeUrl` (разбор и пересборка URL с несколькими хостами), `pickHost` (выбор хоста для проверки доступности), `createPgLikeAdapter`, `TxHandle` |
 | `lib/adapters/transfer/` | Модель переноса `model.ts` (`TransferCursor`/`TransferRow`/`readBatch`) + `kinds/` (семь реализаций — mongo, mysql, oralike, pg, sqlite, sqlserver, redis — покрывающих девять видов; недавно добавленный `kinds/redis.ts` — урезанная реализация для фиксированной таблицы-конверта Redis `__redis_keys`) |
 | `lib/transfer.ts` | Оркестратор переноса `startTransferTask`: параллелизм на уровне таблиц + большие таблицы шардируются параллельно по `keyAt`; предел параллелизма `MAX_TRANSFER_TASKS = 8` |
@@ -36,11 +37,13 @@ description: "Навык разработки dsh-db-tool-ru — TypeScript-пл
 | `scripts/` | `build-mongodb.mjs`/`build-sqlserver.mjs`/`build-codemirror.mjs` (артефакты esbuild), `hotfix-core.mjs` (ядро хотфиксов хоста), `apply-dsh-hotfix.ps1`/`.sh`, `diag-profile.mjs`, `verify-host.mjs`, `fix-dsh-install.ps1` |
 | `patches/` | Патчи хотфиксов для хоста DSH `dsh-app-boot`, выбираемые по версии хоста взаимно однозначно (см. следующий раздел) |
 | `assets/` | `feature-flow.png`/`.html` — схема потока функций, используемая в README |
+| `tools/` | Одноразовые Node-утилиты: `preview-form.mjs`, `preview-project-hint.mjs` (извлекают реальный массив CSS из `client/client.js`, пишут `.preview/*.html` для скриншотов); временные скрипты правок лежат здесь и после использования удаляются или остаются неотслеживаемыми |
 | `.github/workflows/` | `ci.yml` (матрица Node 22/24: `npm ci` → `npm run build` → typecheck → test), `publish.yml` (релиз только при изменении версии) |
-| `client/client.js` | Фронтенд боковой панели (один файл), загружает редактор во время исполнения через `require("../vendor/codemirror-sql.cjs")`; при ошибке загрузки деградирует до обычной textarea (после отказа одноэлементного промиса он сбрасывается в null, чтобы разрешить повторную попытку) и не выполняет same-origin fetch (во избежание отравления динамическим исполнением `Function`) |
-| `tests/` | vitest, 69 тестовых файлов: `adapters-sql`(22), `store`(11), `adapters-nosql-ent`(8), `client`(9), `tool`(7), `guard`(3), `http`(3), `e2e-mock`(3), `plugin`(2), `scripts`(1); мутационное тестирование `stryker.config.json` в корне репозитория (мутирует только `lib/index.ts` и `lib/http/index.ts`) |
+| `.github/dependabot.yml` | Сгруппированные npm-обновления: существующая группа `stryker`, плюс `dev-minor-patch` (development, minor+patch) и `runtime-minor-patch` (dependencies/optionalDependencies, minor+patch); проверять перед коммитом и следить за workflow `npm_and_yarn`, а не только за CI |
+| `client/client.js` | Фронтенд боковой панели (один файл ~330 КБ): три словаря `zh`/`en`/`ru`, значок версии, получаемый из `/api/version`, спецификации на уровне исходников в `tests/client`; загружает редактор во время исполнения через `require("../vendor/codemirror-sql.cjs")`; при ошибке загрузки деградирует до обычной textarea (одноэлементный промис сбрасывается в null, чтобы разрешить повторную попытку), обращается только к своим эндпоинтам `/dsh-db-tool/api/...` и никогда не исполняет полученный код через `Function` |
+| `tests/` | Наборы vitest: `adapters-sql`(22), `store`(11), `adapters-nosql-ent`(8), `client`(21), `tool`(7), `guard`(3), `http`(3), `e2e-mock`(3), `plugin`(2), `scripts`(1); полный прогон — 1707 случаев (1670 passed / 37 skipped / 0 failed, измерено 2026-11-26); мутационное тестирование `stryker.config.json` в корне репозитория (мутирует только `lib/index.ts` и `lib/http/index.ts`) |
 
-Поверхность API (`lib/http/index.ts`, реальные пути несут префикс `/dsh-db-tool`): `/api/state`, `/api/project-context`, `/api/connections` (CRUD + `/export`, `/import` — межмашинный перенос с шифрованием парольной фразой), `/api/test-draft`, `/api/grants`, `/api/databases`, `/api/tables`, `/api/schemas`, `/api/schema`, `/api/search-tables`, `/api/preview`, `/api/query`, `/api/execute`, `/api/script`, `GET/PUT /api/transfer-config` (конфигурация переноса, сохраняемая на проект, автосохранение, восстановление при перезапуске, очистка при недействительном подключении), `/api/transfer/start`, `/api/transfer/live`, `/api/transfer-log`, `/api/transfer-history`, `/api/transfer-history/clear`, `/api/console/begin|exec|commit|rollback` (закреплённое подключение, begin выдаёт токен, чтения внутри транзакции должны идти через то же подключение), `/api/audit`. Новые маршруты должны синхронизировать контрактные утверждения в `tests/http/api.spec.ts`.
+Поверхность API (`lib/http/index.ts`, реальные пути несут префикс `/dsh-db-tool`): `/api/state`, `/api/version`, `/api/project-context`, `/api/connections` (CRUD + `/export`, `/import` — межмашинный перенос с шифрованием парольной фразой), `/api/test-draft`, `/api/grants`, `/api/databases`, `/api/tables`, `/api/schemas`, `/api/schema`, `/api/search-tables`, `/api/preview`, `/api/query`, `/api/execute`, `/api/script`, `GET/PUT /api/transfer-config` (конфигурация переноса, сохраняемая на проект, автосохранение, восстановление при перезапуске, очистка при недействительном подключении), `/api/transfer/start`, `/api/transfer/live`, `/api/transfer-log`, `/api/transfer-history`, `/api/transfer-history/clear`, `/api/console/begin|exec|commit|rollback` (закреплённое подключение, begin выдаёт токен, чтения внутри транзакции должны идти через то же подключение), `/api/audit`. Новые маршруты должны синхронизировать контрактные утверждения в `tests/http/api.spec.ts`.
 
 ### guard: классификация риска и учётные данные подтверждения
 
@@ -154,20 +157,45 @@ description: "Навык разработки dsh-db-tool-ru — TypeScript-пл
 3. Результат: корневая причина или точка изменения → список затронутых поверхностей (конкретные файлы, какие поведения меняются / какие обязательства остаются неизменными) → стратегия тестов (сначала напишите падающий воспроизводящий случай, покрывая happy path + границы/null/исключения, и назовите файл vitest для запуска) → риски и минимальный способ отката.
 4. Меняйте код только после того, как план подтверждён пользователем.
 
+## Изменения интерфейса клиента (`client/client.js`)
+
+`client/client.js` — один большой файл, поддерживаемый вручную, с тремя словарями и тестами на уровне исходников; широкая замена JSX может пройти grep и при этом сломать отрисовку. Держитесь такого порядка:
+
+1. **Читать точный участок до правки.** Печатать нумерованные строки через `Get-Content client/client.js -Encoding utf8` и просматривать ±15 строк вокруг цели; когда важны пробельные символы, отображать табы видимо (`-replace "`t","→"`). Для большого блока нельзя доверять якорю, найденному только через grep.
+2. **Нормализовать переводы строк внутри скрипта правки.** Читать через `readFileSync(...).split('\r\n').join('\n')`; нельзя вычислять смещения по LF-копии и применять их к CRLF-буферу. То же требование LF действует для `git apply` и для полного прогона vitest (см. «Подводные камни разработки»).
+3. **Использовать скрипт `.mjs` на основе индексов** в `tools/` с точными парами old/new: выбрасывать ошибку при отсутствии якоря, заменять по одной паре за раз, затем печатать `check=` — сколько старых строк или удалённых идентификаторов ещё присутствует. Для разделённой формы счётчик должен быть `0` для флагов вроде `advancedOpen`. После каждого запуска выполнять `node --check client/client.js`; ненулевой код выхода — жёсткая остановка, а не предупреждение.
+4. **Починить сломанный блок по точным номерам строк.** После `SyntaxError: Unexpected token ')'` прочитать ±10 строк вокруг указанной строки, сначала проверить точную граничную строку (пять табов, за которыми идёт `)),` в случае строки проекта), вставить массив замены в `lines[start..end]`, записать `lines.join('\n')`, напечатать переписанный диапазон и `check=0`, затем снова выполнить `node --check`. При одной недостающей или лишней скобке делать точечную правку именно в этой строке, а не пересобирать весь участок.
+5. **Если текстовый якорь не найден после первой перезаписи, прекратить поиск по строкам.** Участок уже изменился: перейти к замене по номерам строк с точной проверкой содержимого обеих граничных строк (шаг 4). Не угадывать отступы и не повторять тот же якорь с другим числом табов; сначала напечатать строки с видимыми табами.
+6. **Заново объявить помощники, жившие внутри заменённого блока.** Перед вставкой перечислить объявления `const`/`function` внутри старого участка (значок версии/`ver`, `pencil`, `editing`, помощники подписей). Перенести их в правильную внешнюю область, переиндентировать замену и выполнить `node --check` плюс клиентские тесты — блок может скомпилироваться и всё равно выбросить `ReferenceError` при отрисовке.
+7. **Обновить спецификации, закреплявшие старую разметку; не ослаблять их.** `tests/client/*.spec.ts` читают `client.js` через `readFileSync` и утверждают точную структуру исходника. Новый контракт строки проекта: значок версии появляется ровно один раз в постоянной строке и остаётся видимым в режиме правки; карандаш — настоящий переключатель (`onClick: () => setProjectEdited((x) => !x)`), а не `setProjectEdited(true)`; нажатое состояние имеет `aria-pressed` и правило `.dbt-btn.active`. Сохранять структурные счётчики и переносить их на новую раскладку вместо удаления утверждений.
+8. **Держать все три словаря синхронными.** Добавлять каждый новый ключ интерфейса в `zh`, `en` и `ru`; до запуска тестов доказывать равенство числа ключей и `en == zh`, `ru == en` (проверка паритета должна печатать все три счётчика). Ключ, добавленный только в `ru`, нарушает контракт.
+9. **Перегенерировать предпросмотр из реального файла.** Копировать рабочие маркеры извлечения CSS из `tools/preview-form.mjs` (`styleEl.textContent = [` … `].join(`), обновить макетную разметку до реальной структуры (постоянная строка + блок правки, один значок, нажатый карандаш), записать `.preview/project-hint.html` шириной ~520, сделать скриншот и просмотреть PNG через `read_image`. На скриншоте должны быть один значок версии, видимые элементы карандаша и обновления и блок правки под постоянной строкой.
+10. **Пройти приёмку.** `npx vitest run --pool=threads tests/client`; `node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit` с напечатанным `tsc=$LASTEXITCODE`; затем полный набор с JSON-отчётом (`--reporter=json --outputFile=.tmp-tests.json`) при `core.autocrlf=false`, разобрать `numTotalTests/numFailedTests/numPassedTests/numPendingTests` и требовать `failed 0`.
+11. **Добавить запись в changelog и пересобрать артефакты.** Видимые пользователю изменения интерфейса получают запись в `CHANGELOG.md` в разделе `### Изменения`. Если зависимости менялись, пересобрать `dist/` и затронутые `vendor/*.cjs` (см. «Сборка и релиз»); иначе скопировать обновлённый `client.js` и `dist/` в профиль DSH.
+12. **Установить в профиль с доказательством и убрать мусор.** Копировать в `C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/...`, сравнить репозиторий и профиль по SHA-256 (`same=True`) и сообщить размер в байтах; для `dist/` сравнить относительные списки файлов через `Compare-Object` (`identical`). Удалить временные скрипты правок, файлы `.head`/`.tmp` и `.tmp-tests.json` из рабочего дерева. Коммитить по-русски (`Прочее(клиент): …` / `Новое(клиент): …`) из `.git-msg.txt`; `git diff --stat` должен содержать только файлы client/tests/preview.
+
+## Синхронизация с upstream и перенос конфликтов
+
+1. Переносить изменение upstream как есть через `git cherry-pick -n <upstream-sha>` (индексировать без коммита), затем просмотреть конфликты, прежде чем что-либо разрешать.
+2. Разрешать конфликты `CHANGELOG.md`/`README.md` через `git checkout --ours -- CHANGELOG.md README.md` и затем `git add`; не сливать документацию вручную.
+3. Проверять `client/client.js` и документацию на оставшиеся маркеры: `Select-String -Pattern '<<<<<<<|=======|>>>>>>>'` должен ничего не возвращать. Непустой результат — жёсткая остановка.
+4. Выполнить `node --check client/client.js`, `tsc -p tsconfig.json --noEmit` и `npx vitest run tests/client`; обновить структурные утверждения под перенесённую раскладку (например, счётчики `dbt-conncards`/`dbt-kindchip`), а не удалять их.
+5. Перед коммитом проверить `git show --stat HEAD`: скриншоты upstream из `assets/` не должны попасть в индекс. Коммитить по-русски в форме `Новое(область): описание`.
+
 ## Сборка и релиз
 
-### Сборка: пропустите этот шаг — и тесты покраснеют как «проблемы окружения»
+### Сборка: пропуск этого шага делает тесты красными как «проблемы окружения»
 
 ```bash
 npm ci
-npm run build      # сначала должны быть сгенерированы vendor/*.cjs
+npm run build      # vendor/*.cjs must be generated first
 npm run typecheck
 npm test
 ```
 
 `npm run build` = `tsc -p tsconfig.build.json` (с выводом в `dist/`) → копирование `lib/script/worker.cjs` в `dist/script/` → `build-mongodb.mjs` → `build-sqlserver.mjs` → `build-codemirror.mjs` (esbuild, секунды, полная пересборка каждый раз, без идемпотентного пропуска, чтобы избежать «исходник обновлён, артефакт устарел»).
 
-`vendor/` игнорируется `.gitignore`, но несколько групп тестов напрямую зависят от артефактов; при их отсутствии тесты падают как «неверный формат / отсутствующий модуль», **маскируя настоящие регрессии**:
+`vendor/` содержит сгенерированные бандлы esbuild; в этом форке они отслеживаются и поставляются, и несколько групп тестов напрямую зависят от них. `npm run build` перезаписывает отслеживаемые файлы, поэтому после изменений зависимостей или исходников коммитить пересобранные `vendor/*.cjs`. При отсутствии артефакта тесты падают как «неверный формат / отсутствующий модуль», **маскируя настоящие регрессии**:
 
 | Артефакт | Кто от него зависит | Поведение при отсутствии |
 | --- | --- | --- |
@@ -185,25 +213,36 @@ npm test
 
 Недостающие 10 — все ложные падения из-за отсутствующих артефактов. Учтите, что без сборки 1 случай с DNS фактически «исчезает» — файл, в котором он лежит, не загружается целиком и никогда не выполняется; так что «меньше падений» может быть худшим сигналом.
 
+`npm pack --dry-run` запускает `prepack` → `npm run build`, поэтому может перезаписать `vendor/*.cjs` после коммита; после этого повторно проверьте `git status` и размеры бандлов.
+
 Зачем нужны два бандла (обязательно прочитать перед изменением скриптов сборки): когда хост DSH `@deepseek-ai/dsh-app-boot` (≤ 0.1.7-rc.2) загружает плагин, он вызывает `require.resolve.paths(name)` для каждого пакета в дереве зависимостей, не проверяя возврат `null`, поэтому ядровые модули с одноимёнными пакетами (`punycode`/`buffer`/`events`/`process`/`string_decoder`) приводят к тому, что плагин целиком не загружается. После объединения в бандл эти пакеты встроены и больше не появляются в дереве производственных зависимостей. Поэтому **`mssql` может быть только devDependency**, и точно так же `mongodb`. В `build-mongodb.mjs` `bson` намеренно вынесен во внешние: чтобы сохранить тот же экземпляр модуля, что и у `require('bson')` во время исполнения (совместимость `instanceof`); в `build-sqlserver.mjs` `@azure/*` **не должен** быть внешним (`tedious/lib/connection.js` имеет статический require в начале, и отсутствующий модуль — это прямой `MODULE_NOT_FOUND`).
 
 ### Релиз: три номера версии должны совпадать
 
 ```bash
-# смена версии: синхронизируйте три места
+# change version: synchronize three places
 #   package.json                                   "version"
 #   package-lock.json                              "version"
 #   package-lock.json  packages[""].version
-npm ci          # при расхождении сразу падает с EUSAGE, и CI ломается на первом шаге
+npm ci          # a mismatch fails directly with EUSAGE, and CI breaks at the first step
 ```
 
 Механизм `publish.yml`: пуш в `master` → сравнение версии из `package.json` с `npm view dsh-db-tool version` → **если они идентичны, пропустить целиком**, и только при различии выполняется `npm install` → `npm run build` → `npm test` → `npm publish --provenance` → автоматическая простановка тега `v<version>` (простановка пропускается, если тег с тем же именем уже существует на удалённом репозитории). Так что «выпустить релиз» означает изменить номер версии + влить в `master`, без ручной публикации.
 
-Публикуемое содержимое определяется белым списком `files` в `package.json`: `dist`, `client`, `skills`, `patches`, `scripts`, **три артефакта vendor, перечисленных по одному**, `cordis.patch.yml`, плюс `LICENSE`/`README.md`/`README_EN.md`/`CHANGELOG.md`. `prepack` автоматически запускает `npm run build`; проверяйте публикуемое содержимое локально так:
+Публикуемое содержимое определяется белым списком `files` в `package.json`: `dist`, `client`, `skills`, `patches`, `scripts`, **три артефакта vendor, перечисленных по одному**, `cordis.patch.yml`, плюс `LICENSE`/`README.md`/`README_EN.md`/`CHANGELOG.md`. `prepack` автоматически запускает `npm run build`; проверять публикуемое содержимое локально так:
 
 ```bash
 npm pack --dry-run
 ```
+
+### Установка в профиль DSH
+
+Сначала собрать (`npm run build` или `tsc -p tsconfig.build.json`, скопировать `lib/script/worker.cjs` в `dist/script/`, выполнить `scripts/build-*.mjs`), затем скопировать `client/client.js`, `dist/` и изменённые `vendor/*.cjs` в `C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/`. Доказывать идентичность, а не просто сообщать «скопировано»:
+
+- SHA-256 `client.js` в репозитории и профиле через `Get-FileHash` — сообщить `same=True` и размер в байтах.
+- `Compare-Object` по относительным спискам файлов для `dist/` — нет пропущенных или лишних файлов (`identical`).
+- Дымовой тест динамическим `import('file:///C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/dist/store/index.js')` (и модулем менеджера) с чтением списка подключений; успешная сборка сама по себе не доказывает работоспособность плагина.
+- `git diff --stat -- package.json package-lock.json` после этого должен быть пустым.
 
 ### Версия Node
 
@@ -225,22 +264,49 @@ npm pack --dry-run
 ```bash
 npm run patch:dsh          # Windows (PowerShell)
 npm run patch:dsh:sh       # bash
-node scripts/hotfix-core.mjs --dry-run   # только показать, что изменится
+node scripts/hotfix-core.mjs --dry-run   # only show what would change
 ```
+
+## Поддержка зависимостей и Dependabot
+
+### Группировка обновлений
+
+1. Прочитать текущий `.github/dependabot.yml` вместе с комментарием о разделе `ignore`; править только блок `groups`, существующую группу `stryker` не трогать.
+2. Добавить `dev-minor-patch` (`patterns: ["*"]`, `dependency-type: "development"`, `update-types: [minor, patch]`) и `runtime-minor-patch` (`patterns: ["*"]`, производственная область, покрывающая `dependencies`/`optionalDependencies`, `update-types: [minor, patch]`).
+3. Проверить YAML до коммита пакетом `yaml` из профиля DSH: разобрать файл, напечатать `updates.length` и имена групп. Не коммитить конфигурацию, которая не была разобрана.
+4. Коммитить по-русски (`Прочее(зависимости): группировка обновлений Dependabot по minor/patch`), запушить и проверить `HEAD == origin/master` и чистый `git status -sb`.
+5. Проверять фактический workflow `npm_and_yarn in /` через `gh api "repos/<owner>/<repo>/actions/runs?per_page=5"`, а не только CI; печатать `name`, `head_sha`, `status`, `conclusion` и фиксировать вывод. Надёжно читать прогоны через `$j = gh api ... | Out-String | ConvertFrom-Json` с последующим циклом; форматирование JSON в том же конвейере — нет.
+
+### Неудачный прогон `npm_and_yarn` из-за override
+
+1. Найти упавший прогон и прочитать его лог: `gh run view <run-id> --log` с фильтром по `Ignored versions`. Эта строка называет зависимость и версии, которые Dependabot отказался использовать.
+2. Сравнить эти версии с `overrides` в `package.json`. Override, фиксирующий пакет ниже диапазона, разрешённого родителем, блокирует всё обновление, даже когда сама зависимость в порядке.
+3. Подтвердить диагноз через `npm view <parent>@<version> dependencies.<dep>` (разрешённый диапазон), `npm view <dep> version` (текущая последняя) и `npm audit --omit=optional --json` (ожидается 0 уязвимостей).
+4. Удалить override **инструментом edit после чтения точного участка** (`read` с `offset`/`limit`). Не использовать одноразовый `.mjs`, предполагающий табы, — в `package.json` пробелы, поэтому он падает с `override line not found`, — и не применять inline `node -e` с вложенными кавычками, которые PowerShell искажает.
+5. Выполнить `npm install --no-audit --no-fund` (локальный `npm_config_cache` допустим), затем проверить `npm ls <dep>`, запись в `package-lock.json`, обычный `require('<dep>')`, целевой vitest и `tsc --noEmit` с `tsc=$LASTEXITCODE`.
+6. Коммитить по-русски (`Прочее(зависимости): убрать избыточный override <dep>, он блокировал Dependabot`), запушить, запросить новый прогон PR через `gh pr comment <n> --body "@dependabot recreate"`, подождать и подтвердить, что новый прогон `npm_and_yarn` — `success`, а `gh pr checks <n>` зелёный.
+
+### Слияние открытых PR Dependabot
+
+1. Проверять каждый PR **одним `--jq` на вызов `gh api`**: `gh api repos/<owner>/<repo>/pulls/<n> --jq '.mergeable'`. Не склеивать несколько флагов `--jq`/`--json` или inline-форматирование PowerShell в одном конвейере; это даёт `unknown argument` или `#System.Object[]` вместо JSON.
+2. Перед слиянием просмотреть diff фактически обновлённых пакетов (`gh pr diff <n>` с фильтром по именам пакетов) и проверки (`gh pr checks <n>`).
+3. Сливать через `gh pr merge <n> --squash --delete-branch`, затем подтвердить `.merged=true` через `gh api`. Если слияние сообщает `Pull Request is not mergeable`, прочитать `gh pr view <n> --json state,mergedAt,mergeCommit`: PR в состоянии `CLOSED` уже был пересоздан или закрыт — перечислить открытые PR и идти дальше, не повторять попытку для мёртвого.
+4. После слияния: `git fetch origin master`, `git merge --ff-only origin/master`, `npm ci`, проверить установленные версии через `npm ls`, затем пересобрать все затронутые vendor-бандлы (`node scripts/build-sqlserver.mjs`, `build-codemirror.mjs`, `build-mongodb.mjs`) и закоммитить только `vendor/*.cjs` по-русски.
+5. Для конфликтующего PR: либо запросить `@dependabot rebase`, либо применить обновление вручную (`npm install --save-dev <pkg>@<ver>` для devDependencies, `npm install --save-optional <pkg>@<ver>` для optionalDependencies), привести `package-lock.json` в соответствие, закрыть PR с пояснительным комментарием, пересобрать затронутый vendor-бандл, прогнать тесты адаптеров и переноса вместе с полным набором и добавить отдельную запись в `CHANGELOG.md`.
 
 ## Подводные камни разработки
 
 ### Переводы строк должны быть LF (иначе 3 контрактных случая гарантированно красные)
 
-`.gitattributes` принудительно задаёт `* text=auto eol=lf`. Причина: `tests/scripts/hotfix.spec.ts` сравнивает строки `+` из `patches/*.patch` со встроенным блоком `scripts/hotfix-core.mjs` **побайтово** и требует, чтобы результат `git apply` был побайтово идентичен результату встроенной замены. При умолчании Windows `core.autocrlf=true` `git apply` выдаёт CRLF, а встроенный блок — LF → три случая `patch applies cleanly to the pristine upstream ... via git apply` гарантированно красные (`gitApplyContract` в `hotfix.spec.ts`, около строки 383). Сами файлы патчей тоже должны быть LF, иначе их применение на Linux/CI привнесёт CR в целевой файл.
+`.gitattributes` принудительно задаёт `* text=auto eol=lf`. Причина: `tests/scripts/hotfix.spec.ts` сравнивает строки `+` из `patches/*.patch` со встроенным блоком `scripts/hotfix-core.mjs` **побайтово** и требует, чтобы результат `git apply` был побайтово идентичен результату встроенной замены. При умолчании Windows `core.autocrlf=true` `git apply` выдаёт CRLF, а встроенный блок — LF → три случая `patch applies cleanly to the pristine upstream ... via git apply` гарантированно красные (`gitApplyContract` в `hotfix.spec.ts`, около строки 383). Сами файлы патчей тоже должны быть LF, иначе их применение на Linux/CI привнесёт CR в целевой файл. То же правило защищает правки `client.js` по индексам: нормализовать к LF до вычисления смещений.
 
 Локальная проверка и временный обход:
 
 ```bash
-git config --get core.autocrlf                       # true означает, что вы в ловушке
+git config --get core.autocrlf                       # true means you are in the trap
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf \
   GIT_CONFIG_VALUE_0=false npx vitest run tests/scripts/hotfix.spec.ts
-# измерено: autocrlf=true → 3 красных; команда выше → 32 все проходят
+# measured: autocrlf=true → 3 red; the command above → 32 all pass
 ```
 
 Правильное исправление — перевыполнить checkout согласно `.gitattributes`, а не обходить его переменными окружения надолго.
@@ -261,14 +327,23 @@ node -e "for (const p of ['tedious','pg-connection-string','semver']) { try { re
 
 ```bash
 node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"
-# возвращает IP = перехват; возвращает ENOTFOUND = окружение в норме
+# returns an IP = hijacked; returns ENOTFOUND = environment normal
 ```
+
+### Совет при недоступном драйвере должен соответствовать причине
+
+Отсутствующий именованный экспорт локального модуля (например, `escapeLikePattern` из `lib/adapters/sql-shared/common.ts`) — это не отсутствующий npm-пакет. Строить сообщение по фактической ошибке: только при `ERR_MODULE_NOT_FOUND` можно говорить «Установить или собрать и повторить: npm install <pkg>»; при `SyntaxError: The requested module ... does not provide an export named ...` и других сбоях импорта сообщать, что нужно пересобрать или переустановить плагин и перезапустить DSH. Прежде чем трогать зависимости, убедиться, что `package.json`/`package-lock.json` не изменены, и сравнить экспорты `dist/` репозитория и `dist/` профиля; динамически импортировать путь профиля через `file:///`, чтобы доказать загрузку. Покрыть обе ветви сообщения тестом и прогнать typecheck.
+
+### Кавычки в PowerShell и JSON в `gh`
+
+Нетривиальную работу на Node выполнять в файле `.mjs`, а не в `node -e` с вложенными кавычками: PowerShell снимает кавычки, и скрипт падает, ничего не сделав. Для `gh` присваивать вывод переменной и преобразовывать один раз (`$j = gh api ... | Out-String | ConvertFrom-Json`), затем перебирать `$j.workflow_runs` или `$j`; не передавать `gh --json` в inline-форматирование `-f` в том же конвейере.
 
 ## Дисциплина проверки
 
 - При исправлении ошибки сначала напишите падающий воспроизводящий тест, затем найдите корневую причину и исправьте её в одном месте внутри общей функции; попутный рефакторинг несвязанного кода запрещён.
-- Запускайте только относящиеся к делу тесты: `npx vitest run tests/adapters-sql/<relevant>.test.ts`; при изменении HTTP-маршрутов дополнительно `tests/http/api.spec.ts`, при изменении guard — `tests/guard/classify.spec.ts` + `challenge.spec.ts`, при изменении store — `tests/store/<relevant>.spec.ts`, при изменении фронтенда — `tests/client/<relevant>.spec.ts`.
-- Полный базовый прогон (после `npm run build`, локально pnpm + Windows): 67 тестовых файлов, 1269 случаев, **1200 passed / 0 failed / 69 skipped** (измерено 2026-11-05, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false npx vitest run`). Исторически появлялись 4 известных падения = 3 из-за переводов строк (`.gitattributes` не действует; добавление `core.autocrlf=false` делает их все зелёными) + 1 перехват DNS (`host.invalid` разрешается в `198.18.0.x`); последнее может пройти само по мере изменения локального состояния DNS, **это не исправление кода, и нельзя выдавать это за исчезновение регрессии**; проверяйте через `node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"`, возврат IP означает перехват, а возврат `ENOTFOUND` — норму. Приёмка идёт по «сравнению набора падений», а не по абсолютным числам.
+- Запускайте только относящиеся к делу тесты: `npx vitest run tests/adapters-sql/<relevant>.test.ts`; при изменении HTTP-маршрутов дополнительно `tests/http/api.spec.ts`, при изменении guard — `tests/guard/classify.spec.ts` + `challenge.spec.ts`, при изменении store — `tests/store/<relevant>.spec.ts`, при изменении фронтенда дополнительно `npx vitest run tests/client`. Только после зелёного целевого набора запускать полный набор.
+- Полный базовый прогон (после `npm run build`, локально Windows): **1707 случаев, 1670 passed / 0 failed / 37 skipped** (измерено 2026-11-26 с `--reporter=json --outputFile=.tmp-tests.json` при `core.autocrlf=false`); клиентский набор — 21 файл / 341 случай. Исторически появлялись 4 известных падения = 3 из-за переводов строк (`.gitattributes` не действует; добавление `core.autocrlf=false` делает их все зелёными) + 1 перехват DNS (`host.invalid` разрешается в `198.18.0.x`); последнее может пройти само по мере изменения локального состояния DNS, **это не исправление кода, и нельзя выдавать это за исчезновение регрессии**; проверять через `node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"`, возврат IP означает перехват, а возврат `ENOTFOUND` — норму. Приёмка идёт по «сравнению набора падений», а не по абсолютным числам.
+- Приёмка интерфейса: `node --check client/client.js`, `npx vitest run tests/client`, `tsc -p tsconfig.json --noEmit`, затем полный JSON-отчёт. Прикладывать скриншот предпросмотра и сравнение SHA-256 с профилем; зелёная спецификация на уровне исходников ещё не визуальное доказательство.
 - Мутационное тестирование: `npx stryker run`, покрывает только `lib/index.ts` и `lib/http/index.ts`; выжившие мутанты требуют более сильных случаев. Добавленные маршруты `GET/PUT /api/transfer-config` находятся внутри области мутирования `lib/http/index.ts` и требуют контрактных утверждений маршрутов; новые стороны чтения и записи store/Redis находятся вне области мутирования stryker и требуют ручных эквивалентных мутаций (например, удаления полей сохранения и восстановления, условия завершения курсора, границ TTL, ветви DUMP/RESTORE), чтобы проверить действенность случаев.
-- Комментарии и сообщения коммитов — на упрощённом китайском; формат коммита — `type(scope): description`, типы: new/fix/docs/refactor/test/perf/misc.
+- Исходные комментарии в `client/client.js` остаются как в upstream (китайские); сообщения коммитов в этом форке — русские в формате `Тип(область): описание` (`Новое`/`Исправление`/`Документация`/`Рефакторинг`/`Тесты`/`Производительность`/`Прочее`), например `Прочее(зависимости): …` или `Новое(клиент): …`.
 - Окружение Windows: запуск npm без оболочки требует `npm.cmd`.

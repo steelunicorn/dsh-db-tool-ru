@@ -1,6 +1,7 @@
 ---
 name: dsh-db-tool
-description: "Development skill for dsh-db-tool-ru (a TypeScript DSH host plugin that exposes the DatabaseManager database tool). Use it when developing, adding or changing the nine database adapters (mysql/postgresql/oracle/sqlite/dmdb/gaussdb/mongodb/redis/sqlserver), writing SQL-dialect code, implementing or debugging data transfer, handling per-database differences (identifier quoting, bulk writes, human-friendly errors), or adjusting API routes and store configuration in this repository."
+description: "Development skill for dsh-db-tool-ru (a TypeScript DSH host plugin that exposes the DatabaseManager database tool). Use it when developing, adding or changing the nine database adapters (mysql/postgresql/oracle/sqlite/dmdb/gaussdb/mongodb/redis/sqlserver), writing SQL-dialect code, implementing or debugging data transfer, handling per-database differences (identifier quoting, bulk writes, human-friendly errors), or adjusting API routes and store configuration in this repository. Also use it for client/client.js UI work (three dictionaries, source-level specs, preview screenshots), Dependabot group and override maintenance with vendor-bundle rebuilds, porting upstream commits, and rebuilding/installing the plugin bundle into the DSH profile."
+disable-model-invocation: false
 ---
 
 # dsh-db-tool Development Skill
@@ -36,11 +37,13 @@ description: "Development skill for dsh-db-tool-ru (a TypeScript DSH host plugin
 | `scripts/` | `build-mongodb.mjs`/`build-sqlserver.mjs`/`build-codemirror.mjs` (esbuild artifacts), `hotfix-core.mjs` (host hotfix core), `apply-dsh-hotfix.ps1`/`.sh`, `diag-profile.mjs`, `verify-host.mjs`, `fix-dsh-install.ps1` |
 | `patches/` | Hotfix patches for the DSH host `dsh-app-boot`, chosen one-to-one by host version (see the next section) |
 | `assets/` | `feature-flow.png`/`.html`, the feature flow diagram used by the README |
+| `tools/` | One-off Node utilities: `preview-form.mjs`, `preview-project-hint.mjs` (extract the real CSS array from `client/client.js`, write `.preview/*.html` for screenshots); temporary edit scripts live here and are deleted or left untracked after use |
 | `.github/workflows/` | `ci.yml` (Node 22/24 matrix: `npm ci` → `npm run build` → typecheck → test), `publish.yml` (releases only when the version changes) |
-| `client/client.js` | Sidebar frontend (single file), loads the editor at runtime via `require("../vendor/codemirror-sql.cjs")`; on load failure it degrades to a plain textarea (after the singleton promise fails it is reset to null to allow a retry), and it performs no same-origin fetch (to prevent `Function` dynamic-execution poisoning) |
-| `tests/` | vitest, 69 test files: `adapters-sql`(22), `store`(11), `adapters-nosql-ent`(8), `client`(9), `tool`(7), `guard`(3), `http`(3), `e2e-mock`(3), `plugin`(2), `scripts`(1); repository-root `stryker.config.json` mutation testing (mutates only `lib/index.ts` and `lib/http/index.ts`) |
+| `.github/dependabot.yml` | Grouped npm updates: existing `stryker`, plus `dev-minor-patch` (development, minor+patch) and `runtime-minor-patch` (dependencies/optionalDependencies, minor+patch); validate it before commit and watch the `npm_and_yarn` workflow, not only CI |
+| `client/client.js` | Sidebar frontend (single ~330 KB file): three dictionaries `zh`/`en`/`ru`, version badge fed by `/api/version`, source-level specs in `tests/client`; loads the editor at runtime via `require("../vendor/codemirror-sql.cjs")`; on load failure it degrades to a plain textarea (the singleton promise is reset to null to allow a retry), talks only to its own `/dsh-db-tool/api/...` endpoints and never executes fetched code through `Function` |
+| `tests/` | vitest suites: `adapters-sql`(22), `store`(11), `adapters-nosql-ent`(8), `client`(21), `tool`(7), `guard`(3), `http`(3), `e2e-mock`(3), `plugin`(2), `scripts`(1); the full run is 1707 cases (1670 passed / 37 skipped / 0 failed, measured 2026-11-26); repository-root `stryker.config.json` mutation testing (mutates only `lib/index.ts` and `lib/http/index.ts`) |
 
-API surface (`lib/http/index.ts`, real paths carry the `/dsh-db-tool` prefix): `/api/state`, `/api/project-context`, `/api/connections` (CRUD + `/export`, `/import` passphrase-encrypted cross-machine migration), `/api/test-draft`, `/api/grants`, `/api/databases`, `/api/tables`, `/api/schemas`, `/api/schema`, `/api/search-tables`, `/api/preview`, `/api/query`, `/api/execute`, `/api/script`, `GET/PUT /api/transfer-config` (transfer configuration persisted per project, auto-saved, restored on restart, cleared when the connection is invalid), `/api/transfer/start`, `/api/transfer/live`, `/api/transfer-log`, `/api/transfer-history`, `/api/transfer-history/clear`, `/api/console/begin|exec|commit|rollback` (sticky connection, begin issues a token, reads inside a transaction must go through the same connection), `/api/audit`. New routes must synchronize the contract assertions in `tests/http/api.spec.ts`.
+API surface (`lib/http/index.ts`, real paths carry the `/dsh-db-tool` prefix): `/api/state`, `/api/version`, `/api/project-context`, `/api/connections` (CRUD + `/export`, `/import` passphrase-encrypted cross-machine migration), `/api/test-draft`, `/api/grants`, `/api/databases`, `/api/tables`, `/api/schemas`, `/api/schema`, `/api/search-tables`, `/api/preview`, `/api/query`, `/api/execute`, `/api/script`, `GET/PUT /api/transfer-config` (transfer configuration persisted per project, auto-saved, restored on restart, cleared when the connection is invalid), `/api/transfer/start`, `/api/transfer/live`, `/api/transfer-log`, `/api/transfer-history`, `/api/transfer-history/clear`, `/api/console/begin|exec|commit|rollback` (sticky connection, begin issues a token, reads inside a transaction must go through the same connection), `/api/audit`. New routes must synchronize the contract assertions in `tests/http/api.spec.ts`.
 
 ### guard: risk grading and confirmation credentials
 
@@ -154,6 +157,31 @@ Transaction capability falls into three tiers:
 3. Output: root cause or change point → impact surface list (concrete files, which behaviours change / which commitments stay unchanged) → test strategy (write the failing reproduction case first, covering happy path + boundary/null/exception, and name the vitest file to run) → risks and the minimal rollback method.
 4. Change code only after the plan is confirmed by the user.
 
+## Client UI Changes (`client/client.js`)
+
+`client/client.js` is one large hand-maintained file with three dictionaries and source-level tests; a broad JSX replacement can pass a grep yet break rendering. Follow this order:
+
+1. **Read the exact region before editing.** Print numbered lines with `Get-Content client/client.js -Encoding utf8` and inspect ±15 lines around the target; when whitespace matters render tabs visibly (`-replace "`t","→"`). Do not trust a grep-only anchor for a big block.
+2. **Normalize line endings inside the edit script.** Read with `readFileSync(...).split('\r\n').join('\n')`; never compute offsets on an LF copy and apply them to a CRLF buffer. The same LF requirement applies to `git apply` and to the full vitest run (see Development Traps).
+3. **Use an index-based `.mjs` script** under `tools/` with exact old/new pairs: throw when an anchor is missing, replace one pair at a time, then print `check=` = how many old strings or removed identifiers are still present. For a form split the counter must be `0` for flags such as `advancedOpen`. Run `node --check client/client.js` after every run; a non-zero exit is a hard stop, not a warning.
+4. **Repair a broken block by exact line indices.** After `SyntaxError: Unexpected token ')'`, read ±10 lines around the reported line, assert the exact boundary line first (five tabs followed by `)),` in the project-row case), splice the replacement array into `lines[start..end]`, write `lines.join('\n')`, print the rewritten range and `check=0`, then re-run `node --check`. For a single missing or extra bracket, make a point edit at that exact line instead of re-splicing the whole region.
+5. **When a text anchor is not found after the first rewrite, stop string-searching.** The region has already changed: switch to line-index replacement with an exact content assertion on both boundary lines (step 4). Do not guess indentation or retry the same anchor with a different number of tabs; print the lines with visible tabs first.
+6. **Re-declare helpers that lived inside the replaced block.** Before splicing, list the `const`/`function` declarations inside the old region (version badge/`ver`, `pencil`, `editing`, label helpers). Move them to the correct outer scope, re-indent the replacement, and run `node --check` plus client tests — a block can compile and still throw `ReferenceError` at render.
+7. **Update the specs that pinned the old markup; do not weaken them.** `tests/client/*.spec.ts` read `client.js` through `readFileSync` and assert the exact source structure. New project-row contract: the version badge appears exactly once in the permanent row and stays visible in edit mode; the pencil is a real toggle (`onClick: () => setProjectEdited((x) => !x)`), not `setProjectEdited(true)`; the pressed state has `aria-pressed` and a `.dbt-btn.active` rule. Keep structural counts and move them to the new layout instead of deleting assertions.
+8. **Keep all three dictionaries in sync.** Add each new UI key to `zh`, `en` and `ru`; prove equal key counts and `en == zh`, `ru == en` before running tests (the parity check must print all three counts). A key added only to `ru` breaks the contract.
+9. **Regenerate the preview from the real file.** Copy the working CSS extraction markers from `tools/preview-form.mjs` (`styleEl.textContent = [` … `].join(`), update the mock markup to the real structure (permanent row + edit block, one badge, pressed pencil), write `.preview/project-hint.html` at width ~520, capture a screenshot and inspect the PNG with `read_image`. The screenshot must show one version badge, visible pencil/refresh controls and the edit block below the permanent row.
+10. **Run the acceptance gate.** `npx vitest run --pool=threads tests/client`; `node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit` with printed `tsc=$LASTEXITCODE`; then the full suite with a JSON report (`--reporter=json --outputFile=.tmp-tests.json`) under `core.autocrlf=false`, parse `numTotalTests/numFailedTests/numPassedTests/numPendingTests`, and require `failed 0`.
+11. **Add the changelog and rebuild artifacts.** User-visible UI changes get a `CHANGELOG.md` entry under `### Изменения`. If dependencies changed, rebuild `dist/` and the affected `vendor/*.cjs` (see Build and Release); otherwise copy the updated `client.js` and `dist/` into the DSH profile.
+12. **Install into the profile with proof and clean up.** Copy into `C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/...`, compare repo vs profile with SHA-256 (`same=True`) and report the byte size; for `dist/` compare relative file lists with `Compare-Object` (`identical`). Delete temporary edit scripts, `.head`/`.tmp` files and `.tmp-tests.json` from the working tree. Commit in Russian (`Прочее(клиент): …` / `Новое(клиент): …`) from `.git-msg.txt`; `git diff --stat` must contain only client/tests/preview files.
+
+## Upstream Sync and Conflict Ports
+
+1. Port an upstream change as-is with `git cherry-pick -n <upstream-sha>` (stage without committing), then inspect the conflicts before resolving anything.
+2. Resolve `CHANGELOG.md`/`README.md` conflicts with `git checkout --ours -- CHANGELOG.md README.md` followed by `git add`; do not hand-merge the docs.
+3. Scan `client/client.js` and docs for leftover markers: `Select-String -Pattern '<<<<<<<|=======|>>>>>>>'` must return nothing. A non-empty result is a hard stop.
+4. Run `node --check client/client.js`, `tsc -p tsconfig.json --noEmit`, and `npx vitest run tests/client`; update structural assertions to the ported layout (for example the `dbt-conncards`/`dbt-kindchip` counters) rather than deleting them.
+5. Check `git show --stat HEAD` before committing: upstream `assets/` screenshots must not be staged. Commit in Russian in the form `Новое(область): описание`.
+
 ## Build and Release
 
 ### Build: skip this step and the tests turn red as "environment problems"
@@ -167,7 +195,7 @@ npm test
 
 `npm run build` = `tsc -p tsconfig.build.json` (emitting `dist/`) → copy `lib/script/worker.cjs` to `dist/script/` → `build-mongodb.mjs` → `build-sqlserver.mjs` → `build-codemirror.mjs` (esbuild, seconds, a full rebuild every time, no idempotent skipping, to avoid "source upgraded, artifact stale").
 
-`vendor/` is ignored by `.gitignore`, but several test groups depend directly on the artifacts; when they are missing the tests fail as "wrong format / missing module", **masking real regressions**:
+`vendor/` holds generated esbuild bundles; in this fork they are tracked and shipped, and several test groups depend directly on them. `npm run build` rewrites the tracked files, so commit the rebuilt `vendor/*.cjs` after dependency or source changes. When an artifact is missing the tests fail as "wrong format / missing module", **masking real regressions**:
 
 | Artifact | Who depends on it | Behaviour when missing |
 | --- | --- | --- |
@@ -175,7 +203,7 @@ npm test
 | `vendor/sqlserver-driver.cjs` | Both the adapter and `tests/adapters-sql/sqlserver*.test.ts` go through `require('../../vendor/sqlserver-driver.cjs')` | The entire `sqlserver-driver-real.test.ts` file fails to load; `multi-instance-contract` 3 cases + `sqlserver-offline` 1 case fail |
 | `vendor/codemirror-sql.cjs` | The client requires `../vendor/codemirror-sql.cjs` at runtime; `tests/client/console-tools.spec.ts` verifies the artifact contains the sqlserver wiring | Frontend dialect wiring assertions fail (the client side itself degrades to a textarea, but the test assertion is red) |
 
-Measured comparison (same machine, same commit):
+Historical comparison (earlier baseline, same machine, same commit):
 
 | State | Result |
 | --- | --- |
@@ -184,6 +212,8 @@ Measured comparison (same machine, same commit):
 | After build + `core.autocrlf=false` | 1 file fails, **1 failed** / 1064 passed (only the DNS hijack one left) |
 
 The missing 10 are all false failures caused by missing artifacts. Note that without the build the 1 DNS case actually "disappears" — the file it lives in fails to load entirely and never runs; so "fewer failures" can be a worse signal.
+
+`npm pack --dry-run` triggers `prepack` → `npm run build`, so it can rewrite `vendor/*.cjs` after your commit; re-check `git status` and the bundle sizes afterwards.
 
 Why the two bundles exist (must read before changing build scripts): when the DSH host `@deepseek-ai/dsh-app-boot` (≤ 0.1.7-rc.2) loads a plugin, it calls `require.resolve.paths(name)` on every package in the dependency tree without guarding the `null` return, so core modules with same-named packages (`punycode`/`buffer`/`events`/`process`/`string_decoder`) make the whole plugin fail to load. After bundling, these packages are all inlined and no longer appear in the production dependency tree. Therefore **`mssql` can only be a devDependency**, and likewise `mongodb`. In `build-mongodb.mjs`, `bson` is deliberately external: to keep the same module instance as the runtime `require('bson')` (`instanceof` compatibility); in `build-sqlserver.mjs`, `@azure/*` **must not** be external (`tedious/lib/connection.js` has a static require at the top, and a missing module is a direct `MODULE_NOT_FOUND`).
 
@@ -204,6 +234,15 @@ The published content is determined by the `files` allowlist in `package.json`: 
 ```bash
 npm pack --dry-run
 ```
+
+### Install into the DSH profile
+
+Build first (`npm run build` or `tsc -p tsconfig.build.json`, copy `lib/script/worker.cjs` to `dist/script/`, run `scripts/build-*.mjs`), then copy `client/client.js`, `dist/` and any changed `vendor/*.cjs` into `C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/`. Prove identity instead of just saying "copied":
+
+- SHA-256 of the repo and profile `client.js` via `Get-FileHash` — report `same=True` and the byte size.
+- `Compare-Object` over relative file lists for `dist/` — no missing or extra files (`identical`).
+- Smoke-test with a dynamic `import('file:///C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/dist/store/index.js')` (and the manager module) and read the connection list; a successful build alone does not prove the plugin works.
+- `git diff --stat -- package.json package-lock.json` must be empty afterwards.
 
 ### Node Version
 
@@ -228,11 +267,38 @@ npm run patch:dsh:sh       # bash
 node scripts/hotfix-core.mjs --dry-run   # only show what would change
 ```
 
+## Dependency Maintenance and Dependabot
+
+### Grouping updates
+
+1. Read the current `.github/dependabot.yml` including the comment about the `ignore` section; edit only the `groups` block and keep the existing `stryker` group untouched.
+2. Add `dev-minor-patch` (`patterns: ["*"]`, `dependency-type: "development"`, `update-types: [minor, patch]`) and `runtime-minor-patch` (`patterns: ["*"]`, production scope covering `dependencies`/`optionalDependencies`, `update-types: [minor, patch]`).
+3. Validate the YAML before committing with the `yaml` package from the DSH profile: parse the file, print `updates.length` and the group names. Do not commit a config that has not been parsed.
+4. Commit in Russian (`Прочее(зависимости): группировка обновлений Dependabot по minor/patch`), push, and verify `HEAD == origin/master` plus a clean `git status -sb`.
+5. Check the actual `npm_and_yarn in /` workflow through `gh api "repos/<owner>/<repo>/actions/runs?per_page=5"`, not only the CI workflow; print `name`, `head_sha`, `status`, `conclusion` and record the conclusion. Reading runs with `$j = gh api ... | Out-String | ConvertFrom-Json` then looping is reliable; formatting JSON inside the same pipeline is not.
+
+### Failed `npm_and_yarn` run caused by an override
+
+1. Find the failing run and read its log: `gh run view <run-id> --log` filtered for `Ignored versions`. That line names the dependency and the versions Dependabot refused to use.
+2. Compare those versions with `overrides` in `package.json`. An override pinning a package below the range the parent allows blocks the entire update even when the dependency itself is fine.
+3. Confirm the diagnosis with `npm view <parent>@<version> dependencies.<dep>` (allowed range), `npm view <dep> version` (current latest) and `npm audit --omit=optional --json` (expect 0 vulnerabilities).
+4. Remove the override with the **edit tool after reading the exact region** (`read` with `offset`/`limit`). Do not use a one-off `.mjs` that assumes tabs — `package.json` uses spaces, so it fails with `override line not found` — and do not use inline `node -e` with nested quotes, which PowerShell mangles.
+5. Run `npm install --no-audit --no-fund` (a local `npm_config_cache` is fine), then verify `npm ls <dep>`, the `package-lock.json` entry, a plain `require('<dep>')`, targeted vitest and `tsc --noEmit` with `tsc=$LASTEXITCODE`.
+6. Commit in Russian (`Прочее(зависимости): убрать избыточный override <dep>, он блокировал Dependabot`), push, request a fresh PR run with `gh pr comment <n> --body "@dependabot recreate"`, wait, and confirm the new `npm_and_yarn` run is `success` and `gh pr checks <n>` is green.
+
+### Merging open Dependabot PRs
+
+1. Inspect each PR with **one `--jq` per `gh api` call**: `gh api repos/<owner>/<repo>/pulls/<n> --jq '.mergeable'`. Do not stack several `--jq`/`--json` flags or inline PowerShell formatting in one pipeline; that produces `unknown argument` or `#System.Object[]` instead of JSON.
+2. Before merging, inspect the diff for the actual bumped packages (`gh pr diff <n>` filtered by package names) and the checks (`gh pr checks <n>`).
+3. Merge with `gh pr merge <n> --squash --delete-branch`, then confirm `.merged=true` through `gh api`. If the merge reports `Pull Request is not mergeable`, read `gh pr view <n> --json state,mergedAt,mergeCommit`: a `CLOSED` PR was already recreated/closed — list the open PRs and move on, do not retry the dead one.
+4. After the merge: `git fetch origin master`, `git merge --ff-only origin/master`, `npm ci`, verify installed versions with `npm ls`, then rebuild every affected vendor bundle (`node scripts/build-sqlserver.mjs`, `build-codemirror.mjs`, `build-mongodb.mjs`) and commit only `vendor/*.cjs` in Russian.
+5. For a conflicting PR: either request `@dependabot rebase` or apply the bump manually (`npm install --save-dev <pkg>@<ver>` for devDependencies, `npm install --save-optional <pkg>@<ver>` for optionalDependencies), make `package-lock.json` match, close the PR with an explanatory comment, rebuild the affected vendor bundle, run the adapter/transfer tests plus the full suite, and add a separate `CHANGELOG.md` entry.
+
 ## Development Traps
 
 ### Line endings must be LF (otherwise 3 contract cases are guaranteed red)
 
-`.gitattributes` enforces `* text=auto eol=lf`. Reason: `tests/scripts/hotfix.spec.ts` compares the `+` lines of `patches/*.patch` with the built-in block of `scripts/hotfix-core.mjs` **byte for byte**, and requires the `git apply` result to be byte-for-byte identical to the built-in replacement result. With Windows' default `core.autocrlf=true`, `git apply` produces CRLF while the built-in block is LF → the three `patch applies cleanly to the pristine upstream ... via git apply` cases are guaranteed red (`gitApplyContract` in `hotfix.spec.ts`, around line 383). The patch files themselves must also be LF, otherwise applying them on Linux/CI brings CR into the target file.
+`.gitattributes` enforces `* text=auto eol=lf`. Reason: `tests/scripts/hotfix.spec.ts` compares the `+` lines of `patches/*.patch` with the built-in block of `scripts/hotfix-core.mjs` **byte for byte**, and requires the `git apply` result to be byte-for-byte identical to the built-in replacement result. With Windows' default `core.autocrlf=true`, `git apply` produces CRLF while the built-in block is LF → the three `patch applies cleanly to the pristine upstream ... via git apply` cases are guaranteed red (`gitApplyContract` in `hotfix.spec.ts`, around line 383). The patch files themselves must also be LF, otherwise applying them on Linux/CI brings CR into the target file. The same rule protects index-based `client.js` edits: normalize to LF before computing offsets.
 
 Local verification and temporary workaround:
 
@@ -264,11 +330,20 @@ node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a
 # returns an IP = hijacked; returns ENOTFOUND = environment normal
 ```
 
+### Driver-unavailable advice must match the cause
+
+A missing named export from a local module (for example `escapeLikePattern` from `lib/adapters/sql-shared/common.ts`) is not a missing npm package. Branch the message on the real error: only `ERR_MODULE_NOT_FOUND` may say "Install/build it and retry: npm install <pkg>"; for `SyntaxError: The requested module ... does not provide an export named ...` and other import failures, tell the user to rebuild/reinstall the plugin and restart DSH. Before touching dependencies, confirm `package.json`/`package-lock.json` are unchanged and compare the repository `dist/` with the profile `dist/` exports; dynamic-import the profile path via `file:///` to prove it loads. Cover both message branches with a test and run typecheck.
+
+### PowerShell quoting and `gh` JSON
+
+Nontrivial Node work belongs in a `.mjs` file, not in `node -e` with nested quotes: PowerShell strips the quotes and the script fails before doing anything. For `gh`, assign output to a variable and convert once (`$j = gh api ... | Out-String | ConvertFrom-Json`), then loop over `$j.workflow_runs` or `$j`; do not pipe `gh --json` into inline `-f` formatting in the same pipeline.
+
 ## Verification Discipline
 
 - For a bug fix, write a failing reproduction test first, then locate the root cause and fix it in one place inside the shared function; refactoring unrelated code opportunistically is forbidden.
-- Run only the relevant tests: `npx vitest run tests/adapters-sql/<relevant>.test.ts`; for HTTP route changes pair with `tests/http/api.spec.ts`, for guard changes pair with `tests/guard/classify.spec.ts` + `challenge.spec.ts`, for store changes pair with `tests/store/<relevant>.spec.ts`, for frontend changes pair with `tests/client/<relevant>.spec.ts`.
-- Full baseline (after `npm run build`, local pnpm + Windows): 67 test files, 1269 cases, **1200 passed / 0 failed / 69 skipped** (measured 2026-11-05, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false npx vitest run`). Historically 4 known failures have appeared = 3 line-ending ones (the `.gitattributes` not taking effect; adding `core.autocrlf=false` turns them all green) + 1 DNS hijack (`host.invalid` resolved to `198.18.0.x`); the latter may pass automatically as the local DNS state changes, **it is not a code fix and must not be claimed as the regression disappearing**; check with `node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"`, returning an IP means hijacked and returning `ENOTFOUND` means normal. Acceptance is by "failure-set comparison", not by absolute numbers.
+- Run only the relevant tests: `npx vitest run tests/adapters-sql/<relevant>.test.ts`; for HTTP route changes pair with `tests/http/api.spec.ts`, for guard changes pair with `tests/guard/classify.spec.ts` + `challenge.spec.ts`, for store changes pair with `tests/store/<relevant>.spec.ts`, for frontend changes pair with `npx vitest run tests/client`. Only after the focused suite is green, run the full suite.
+- Full baseline (after `npm run build`, local Windows): **1707 cases, 1670 passed / 0 failed / 37 skipped** (measured 2026-11-26 with `--reporter=json --outputFile=.tmp-tests.json` under `core.autocrlf=false`); the client suite is 21 files / 341 cases. Historically 4 known failures have appeared = 3 line-ending ones (the `.gitattributes` not taking effect; adding `core.autocrlf=false` turns them all green) + 1 DNS hijack (`host.invalid` resolved to `198.18.0.x`); the latter may pass automatically as the local DNS state changes, **it is not a code fix and must not be claimed as the regression disappearing**; check with `node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"`, returning an IP means hijacked and returning `ENOTFOUND` means normal. Acceptance is by "failure-set comparison", not by absolute numbers.
+- UI acceptance: `node --check client/client.js`, `npx vitest run tests/client`, `tsc -p tsconfig.json --noEmit`, then the full JSON report. Attach the preview screenshot and the profile SHA-256 comparison; a green source-level spec alone is not visual proof.
 - Mutation testing: `npx stryker run`, covering only `lib/index.ts` and `lib/http/index.ts`; surviving mutants need stronger cases. The added `GET/PUT /api/transfer-config` routes are inside `lib/http/index.ts`'s mutate range and need route-contract assertions; the new store/Redis read and write sides are outside stryker's mutate range and need manual equivalent mutations (such as deleting the save/restore fields, the cursor termination condition, TTL boundaries, the DUMP/RESTORE branch) to validate the effectiveness of the cases.
-- Comments and commit messages use Simplified Chinese; the commit format is `type(scope): description`, with types: new/fix/docs/refactor/test/perf/misc.
+- Source comments in `client/client.js` stay as upstream (Chinese); commit messages in this fork are Russian in the format `Тип(область): описание` (`Новое`/`Исправление`/`Документация`/`Рефакторинг`/`Тесты`/`Производительность`/`Прочее`), for example `Прочее(зависимости): …` or `Новое(клиент): …`.
 - Windows environment: spawning npm without a shell requires `npm.cmd`.

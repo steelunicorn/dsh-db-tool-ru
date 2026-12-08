@@ -1,11 +1,12 @@
 ---
 name: dsh-db-tool
-description: dsh-db-tool（DSH 宿主数据库工具模块，TypeScript）开发技能。在本仓库开发、新增或修改九库适配器（mysql/postgresql/oracle/sqlite/dmdb/gaussdb/mongodb/redis/sqlserver）、编写 SQL 方言相关代码、实现或调试数据传输（transfer）、处理九库差异（标识符引用、批量写入、错误人性化）、调整 API 路由或 store 配置时使用。
+description: "dsh-db-tool（DSH 宿主数据库工具模块，TypeScript）开发技能。在本仓库开发、新增或修改九库适配器（mysql/postgresql/oracle/sqlite/dmdb/gaussdb/mongodb/redis/sqlserver）、编写 SQL 方言相关代码、实现或调试数据传输（transfer）、处理九库差异（标识符引用、批量写入、错误人性化）、调整 API 路由或 store 配置时使用。也用于 client/client.js 界面工作（三份字典、源码级测试、预览截图）、Dependabot 分组与 override 维护及 vendor 包重建、移植上游提交，以及重建并安装插件包到 DSH 配置档。"
+disable-model-invocation: false
 ---
 
 # dsh-db-tool 开发技能
 
-> 语言：[English](SKILL.md) · [Русский](SKILL.ru.md)
+> 语言：[English](SKILL.md) · [Русский](SKILL.ru.md) · 简体中文（本文件）
 
 ## 模块地图
 
@@ -36,11 +37,13 @@ description: dsh-db-tool（DSH 宿主数据库工具模块，TypeScript）开发
 | `scripts/` | `build-mongodb.mjs`/`build-sqlserver.mjs`/`build-codemirror.mjs`（esbuild 产物）、`hotfix-core.mjs`（宿主热修复核心）、`apply-dsh-hotfix.ps1`/`.sh`、`diag-profile.mjs`、`verify-host.mjs`、`fix-dsh-install.ps1` |
 | `patches/` | DSH 宿主 `dsh-app-boot` 热修复补丁，按宿主版本一对一选择（见下节） |
 | `assets/` | `feature-flow.png`/`.html`，README 用功能流程图 |
+| `tools/` | 一次性 Node 工具：`preview-form.mjs`、`preview-project-hint.mjs`（从 `client/client.js` 提取真实 CSS 数组，写出 `.preview/*.html` 供截图）；临时编辑脚本放在这里，用完删除或留作未跟踪 |
 | `.github/workflows/` | `ci.yml`（Node 22/24 矩阵：`npm ci` → `npm run build` → typecheck → test）、`publish.yml`（版本变更才发版） |
-| `client/client.js` | 侧边栏前端（单文件），运行时 `require("../vendor/codemirror-sql.cjs")` 加载编辑器；加载失败即降级纯 textarea（单例 promise 失败后置空允许重试），不做同源 fetch（防 `Function` 动态执行投毒） |
-| `tests/` | vitest，69 个测试文件：`adapters-sql`(22)、`store`(11)、`adapters-nosql-ent`(8)、`client`(9)、`tool`(7)、`guard`(3)、`http`(3)、`e2e-mock`(3)、`plugin`(2)、`scripts`(1)；仓库根 `stryker.config.json` 变异测试（只 mutate `lib/index.ts` 与 `lib/http/index.ts`） |
+| `.github/dependabot.yml` | npm 更新分组：保留既有 `stryker`，新增 `dev-minor-patch`（development，minor+patch）与 `runtime-minor-patch`（dependencies/optionalDependencies，minor+patch）；提交前校验，并盯 `npm_and_yarn` workflow，而不只是 CI |
+| `client/client.js` | 侧边栏前端（单文件约 330 KB）：三份字典 `zh`/`en`/`ru`、由 `/api/version` 提供的版本徽标、`tests/client` 的源码级测试；运行时 `require("../vendor/codemirror-sql.cjs")` 加载编辑器；加载失败即降级为纯 textarea（单例 promise 重置为 null 以便重试），只访问自己的 `/dsh-db-tool/api/...` 端点，绝不用 `Function` 执行取回的代码 |
+| `tests/` | vitest 各套件：`adapters-sql`(22)、`store`(11)、`adapters-nosql-ent`(8)、`client`(21)、`tool`(7)、`guard`(3)、`http`(3)、`e2e-mock`(3)、`plugin`(2)、`scripts`(1)；全量为 1707 条（1670 passed / 37 skipped / 0 failed，2026-11-26 实测）；仓库根 `stryker.config.json` 变异测试（只 mutate `lib/index.ts` 与 `lib/http/index.ts`） |
 
-API 面（`lib/http/index.ts`，真实路径带 `/dsh-db-tool` 前缀）：`/api/state`、`/api/project-context`、`/api/connections`（CRUD + `/export`、`/import` 口令加密跨机迁移）、`/api/test-draft`、`/api/grants`、`/api/databases`、`/api/tables`、`/api/schemas`、`/api/schema`、`/api/search-tables`、`/api/preview`、`/api/query`、`/api/execute`、`/api/script`、`GET/PUT /api/transfer-config`（按项目持久化传输配置，自动保存、重启回填、失效连接清空）、`/api/transfer/start`、`/api/transfer/live`、`/api/transfer-log`、`/api/transfer-history`、`/api/transfer-history/clear`、`/api/console/begin|exec|commit|rollback`（粘性连接，begin 发 token，事务内必须走同一连接读）、`/api/audit`。新增路由要同步 `tests/http/api.spec.ts` 的契约断言。
+API 面（`lib/http/index.ts`，真实路径带 `/dsh-db-tool` 前缀）：`/api/state`、`/api/version`、`/api/project-context`、`/api/connections`（CRUD + `/export`、`/import` 口令加密跨机迁移）、`/api/test-draft`、`/api/grants`、`/api/databases`、`/api/tables`、`/api/schemas`、`/api/schema`、`/api/search-tables`、`/api/preview`、`/api/query`、`/api/execute`、`/api/script`、`GET/PUT /api/transfer-config`（按项目持久化传输配置，自动保存、重启回填、失效连接清空）、`/api/transfer/start`、`/api/transfer/live`、`/api/transfer-log`、`/api/transfer-history`、`/api/transfer-history/clear`、`/api/console/begin|exec|commit|rollback`（粘性连接，begin 发 token，事务内必须走同一连接读）、`/api/audit`。新增路由要同步 `tests/http/api.spec.ts` 的契约断言。
 
 ### guard：风险分级与确认凭据
 
@@ -154,20 +157,45 @@ API 面（`lib/http/index.ts`，真实路径带 `/dsh-db-tool` 前缀）：`/api
 3. 输出：根因或改动点 → 影响面清单（具体文件、哪些行为变/哪些承诺不变）→ 测试策略（先写复现失败用例，覆盖 happy path + 边界/空值/异常，指明要跑的 vitest 文件）→ 风险与最小回滚方式。
 4. 规划经用户确认后才动手改代码。
 
+## 客户端界面改动（`client/client.js`）
+
+`client/client.js` 是一个手工维护的大文件，含三份字典与源码级测试；大范围 JSX 替换可能骗过 grep 却破坏渲染。按以下顺序操作：
+
+1. **先读准确区段再动手。** 用 `Get-Content client/client.js -Encoding utf8` 打出带行号的输出，查看目标 ±15 行；空白敏感时把制表符显式渲染出来（`-replace "`t","→"`）。大块改动不可只信 grep 锚点。
+2. **在编辑脚本内统一行尾。** 用 `readFileSync(...).split('\r\n').join('\n')` 读取；绝不能在 LF 副本上算偏移再套到 CRLF 缓冲区。同样的 LF 要求适用于 `git apply` 与全量 vitest（见「开发陷阱」）。
+3. **使用基于索引的 `.mjs` 脚本**（放在 `tools/`），给出精确的 old/new 对：锚点缺失就 throw，一次只替换一对，然后打印 `check=`（还剩多少旧串或已删标识符）。表单拆分时，`advancedOpen` 这类标记的计数必须为 `0`。每次运行后执行 `node --check client/client.js`；非零退出是硬停，不是警告。
+4. **按精确行号修复坏块。** 出现 `SyntaxError: Unexpected token ')'` 后，读报错行 ±10 行，先断言精确边界行（项目行场景为五个制表符后跟 `)),`），把替换数组 splice 进 `lines[start..end]`，写回 `lines.join('\n')`，打印被重写范围与 `check=0`，再跑 `node --check`。只缺或多一个括号时，在该行做点改，不要重接整段。
+5. **首次重写后找不到文本锚点就停止字符串搜索。** 该区段已经变了：改用按行号替换，并对两条边界行做精确内容断言（步骤 4）。不要猜缩进，也不要换个制表符数量重试同一锚点；先把行打出并显示制表符。
+6. **重新声明原先在替换块内的辅助函数。** 拼接前列出旧区段内的 `const`/`function` 声明（版本徽标/`ver`、`pencil`、`editing`、标签辅助函数）。把它们移到正确的外层作用域，重排替换内容的缩进，跑 `node --check` 加客户端测试——块能编译仍可能在渲染时抛 `ReferenceError`。
+7. **更新钉住旧标记的测试，不要削弱。** `tests/client/*.spec.ts` 通过 `readFileSync` 读 `client.js` 并断言源码结构。新的项目行契约：版本徽标在常驻行恰好出现一次且编辑态可见；铅笔是真开关（`onClick: () => setProjectEdited((x) => !x)`），不是 `setProjectEdited(true)`；按下态带 `aria-pressed` 与 `.dbt-btn.active` 规则。保留结构计数并把它们迁到新布局，而不是删断言。
+8. **三份字典保持同步。** 每个新界面键都要加进 `zh`、`en`、`ru`；跑测试前证明键数相等且 `en == zh`、`ru == en`（一致性检查必须打印三个计数）。只加进 `ru` 的键会违反契约。
+9. **用真实文件重新生成预览。** 复制 `tools/preview-form.mjs` 里可用的 CSS 提取标记（`styleEl.textContent = [` … `].join(`），把 mock 标记更新为真实结构（常驻行 + 编辑块、一个徽标、按下的铅笔），以约 520 宽度写 `.preview/project-hint.html`，截图并用 `read_image` 检查 PNG。截图必须显示一个版本徽标、可见的铅笔/刷新控件以及常驻行下方的编辑块。
+10. **跑验收闸门。** `npx vitest run --pool=threads tests/client`；`node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit` 并打印 `tsc=$LASTEXITCODE`；然后在 `core.autocrlf=false` 下跑全量并输出 JSON 报告（`--reporter=json --outputFile=.tmp-tests.json`），解析 `numTotalTests/numFailedTests/numPassedTests/numPendingTests`，要求 `failed 0`。
+11. **补 changelog 并重建产物。** 用户可见的界面改动在 `CHANGELOG.md` 的 `### Изменения` 下加条目。若依赖有变，重建 `dist/` 与受影响的 `vendor/*.cjs`（见构建与发版）；否则把更新后的 `client.js` 与 `dist/` 复制进 DSH 配置档。
+12. **带证据装进配置档并清理。** 复制到 `C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/...`，用 SHA-256 比较仓库与配置档（`same=True`）并报告字节数；`dist/` 用 `Compare-Object` 比较相对文件清单（`identical`）。从工作树删除临时编辑脚本、`.head`/`.tmp` 文件与 `.tmp-tests.json`。按俄语提交（`Прочее(клиент): …` / `Новое(клиент): …`），消息来自 `.git-msg.txt`；`git diff --stat` 只能包含 client/tests/preview 文件。
+
+## 上游同步与冲突移植
+
+1. 用 `git cherry-pick -n <upstream-sha>` 原样移植上游改动（只暂存不提交），先看清冲突再解决。
+2. `CHANGELOG.md`/`README.md` 的冲突用 `git checkout --ours -- CHANGELOG.md README.md` 再 `git add` 解决；不要手工合并文档。
+3. 扫描 `client/client.js` 与文档里残留的标记：`Select-String -Pattern '<<<<<<<|=======|>>>>>>>'` 必须无输出。有输出即硬停。
+4. 运行 `node --check client/client.js`、`tsc -p tsconfig.json --noEmit`、`npx vitest run tests/client`；把结构断言更新到移植后的布局（例如 `dbt-conncards`/`dbt-kindchip` 计数），而不是删掉它们。
+5. 提交前看 `git show --stat HEAD`：上游 `assets/` 截图不得进暂存区。按俄语提交，格式 `Новое(область): описание`。
+
 ## 构建与发版
 
 ### 构建：不做这一步，测试会以「环境问题」的形式红
 
 ```bash
 npm ci
-npm run build      # 必须先生成 vendor/*.cjs
+npm run build      # vendor/*.cjs must be generated first
 npm run typecheck
 npm test
 ```
 
 `npm run build` = `tsc -p tsconfig.build.json`（出 `dist/`）→ 复制 `lib/script/worker.cjs` 到 `dist/script/` → `build-mongodb.mjs` → `build-sqlserver.mjs` → `build-codemirror.mjs`（esbuild，秒级，每次都全量重建，不做幂等跳过，避免「源升级产物旧」）。
 
-`vendor/` 被 `.gitignore` 忽略，但多组测试直接依赖产物，缺了会以「格式不对 / 模块缺失」失败，**掩盖真实回归**：
+`vendor/` 存放 esbuild 生成的包；本 fork 跟踪并随仓库发布，多组测试直接依赖它们。`npm run build` 会重写被跟踪的文件，因此依赖或源码改动后要提交重建的 `vendor/*.cjs`。产物缺失时测试以「格式不对 / 模块缺失」失败，**掩盖真实回归**：
 
 | 产物 | 谁依赖 | 缺失时的表现 |
 | --- | --- | --- |
@@ -185,16 +213,18 @@ npm test
 
 差的那 10 条全是产物缺失造成的假失败。注意不构建时那 1 条 DNS 用例反倒「消失」——它所在的文件整体加载失败，压根没跑；所以「失败数变少」可能是更坏的信号。
 
+`npm pack --dry-run` 会触发 `prepack` → `npm run build`，所以可能在提交后重写 `vendor/*.cjs`；之后要复查 `git status` 与包体积。
+
 两个 bundle 的存在理由（改 build 脚本前必读）：DSH 宿主 `@deepseek-ai/dsh-app-boot`（≤ 0.1.7-rc.2）加载插件时对依赖树逐包调 `require.resolve.paths(name)` 且不防护 `null` 返回，核心模块同名包（`punycode`/`buffer`/`events`/`process`/`string_decoder`）会让整个插件无法加载。bundle 后这些包全部内联，生产依赖树里不出现。因此 **`mssql` 只能是 devDependency**、`mongodb` 同理。`build-mongodb.mjs` 里 `bson` 刻意 external：保持与运行时 `require('bson')` 同一模块实例（`instanceof` 兼容）；`build-sqlserver.mjs` 里 `@azure/*` **不能** external（`tedious/lib/connection.js` 顶部是静态 require，缺失直接 `MODULE_NOT_FOUND`）。
 
 ### 发版：三处版本号必须一致
 
 ```bash
-# 改版本：三处同步
+# change version: synchronize three places
 #   package.json                                   "version"
 #   package-lock.json                              "version"
 #   package-lock.json  packages[""].version
-npm ci          # 不一致时直接 EUSAGE 失败，CI 第一步就挂
+npm ci          # a mismatch fails directly with EUSAGE, and CI breaks at the first step
 ```
 
 `publish.yml` 的机制：push 到 `master` → 比对 `package.json` 版本与 `npm view dsh-db-tool version` → **相同则整体跳过**，不同才 `npm install` → `npm run build` → `npm test` → `npm publish --provenance` → 自动打 `v<版本>` 标签（远端已有同名 tag 则跳过打 tag）。所以「发版」这件事就是改版本号 + 合入 `master`，不需要手动 publish。
@@ -204,6 +234,15 @@ npm ci          # 不一致时直接 EUSAGE 失败，CI 第一步就挂
 ```bash
 npm pack --dry-run
 ```
+
+### 安装到 DSH 配置档
+
+先构建（`npm run build` 或 `tsc -p tsconfig.build.json`，复制 `lib/script/worker.cjs` 到 `dist/script/`，运行 `scripts/build-*.mjs`），再把 `client/client.js`、`dist/` 与有变动的 `vendor/*.cjs` 复制到 `C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/`。要说「已复制」不如证明一致：
+
+- 用 `Get-FileHash` 比较仓库与配置档的 `client.js` SHA-256 —— 报告 `same=True` 与字节数。
+- 对 `dist/` 的相对文件清单跑 `Compare-Object` —— 不缺不多（`identical`）。
+- 用动态 `import('file:///C:/Users/Alexander/.dsh/profiles/desktop/node_modules/dsh-db-tool-ru/dist/store/index.js')`（以及 manager 模块）做冒烟测试并读取连接列表；只构建成功不能证明插件可用。
+- 之后 `git diff --stat -- package.json package-lock.json` 必须为空。
 
 ### Node 版本
 
@@ -223,24 +262,51 @@ npm pack --dry-run
 四个版本的锚点行**逐字节一致**，只有整体行号偏移（npd 与 routeScoped 各偏移不同），所以内建替换路径与版本无关，`git apply` 路径才需要按版本选文件。改补丁时同步改三处：`.patch` 的 hunk 头、`hotfix-core.mjs` 的 `ORIGINAL_LINE`/`ORIGINAL_NPD_BLOCK`/`PATCH_BY_VERSION`、`tests/scripts/hotfix.spec.ts` 的对应契约块。未列版本默认退出码 2，`--force` 可强制。用法：
 
 ```bash
-npm run patch:dsh          # Windows（PowerShell）
+npm run patch:dsh          # Windows (PowerShell)
 npm run patch:dsh:sh       # bash
-node scripts/hotfix-core.mjs --dry-run   # 只看会改什么
+node scripts/hotfix-core.mjs --dry-run   # only show what would change
 ```
+
+## 依赖维护与 Dependabot
+
+### 更新分组
+
+1. 读当前 `.github/dependabot.yml`，包括关于 `ignore` 段的注释；只改 `groups` 块，既有 `stryker` 组保持不动。
+2. 新增 `dev-minor-patch`（`patterns: ["*"]`、`dependency-type: "development"`、`update-types: [minor, patch]`）与 `runtime-minor-patch`（`patterns: ["*"]`、覆盖 `dependencies`/`optionalDependencies` 的生产范围、`update-types: [minor, patch]`）。
+3. 提交前用 DSH 配置档里的 `yaml` 包校验：解析文件，打印 `updates.length` 与组名。未解析过的配置不得提交。
+4. 按俄语提交（`Прочее(зависимости): группировка обновлений Dependabot по minor/patch`），push，并确认 `HEAD == origin/master` 且 `git status -sb` 干净。
+5. 通过 `gh api "repos/<owner>/<repo>/actions/runs?per_page=5"` 检查实际的 `npm_and_yarn in /` workflow，而不只是 CI；打印 `name`、`head_sha`、`status`、`conclusion` 并记录结论。可靠做法是 `$j = gh api ... | Out-String | ConvertFrom-Json` 后再循环；在同一条管道里格式化 JSON 不可靠。
+
+### 由 override 导致的 `npm_and_yarn` 失败
+
+1. 找到失败的 run 并读日志：`gh run view <run-id> --log` 过滤 `Ignored versions`。该行给出依赖以及 Dependabot 拒绝使用的版本。
+2. 把这些版本与 `package.json` 的 `overrides` 对比。override 把包钉在父级允许范围之下时，即使依赖本身没问题，也会阻断整次更新。
+3. 用 `npm view <parent>@<version> dependencies.<dep>`（允许范围）、`npm view <dep> version`（当前最新）与 `npm audit --omit=optional --json`（应为 0 漏洞）确认诊断。
+4. **读过准确区段后用 edit 工具**删除 override（`read` 配 `offset`/`limit`）。不要用假设制表符的一次性 `.mjs`——`package.json` 用空格，会报 `override line not found`；也不要用带嵌套引号的内联 `node -e`，PowerShell 会弄乱它。
+5. 运行 `npm install --no-audit --no-fund`（本地 `npm_config_cache` 可用），然后核对 `npm ls <dep>`、`package-lock.json` 条目、直接 `require('<dep>')`、聚焦 vitest 与 `tsc --noEmit`（`tsc=$LASTEXITCODE`）。
+6. 按俄语提交（`Прочее(зависимости): убрать избыточный override <dep>, он блокировал Dependabot`），push，用 `gh pr comment <n> --body "@dependabot recreate"` 请求新的 PR run，等待后确认新的 `npm_and_yarn` run 为 `success` 且 `gh pr checks <n>` 全绿。
+
+### 合并已打开的 Dependabot PR
+
+1. 每个 PR 用**一次 `gh api` 配一个 `--jq`** 检查：`gh api repos/<owner>/<repo>/pulls/<n> --jq '.mergeable'`。不要在同一条管道里叠多个 `--jq`/`--json` 或内联 PowerShell 格式化；那会产出 `unknown argument` 或 `#System.Object[]` 而不是 JSON。
+2. 合并前看实际被 bump 的包（`gh pr diff <n>` 按包名过滤）与检查结果（`gh pr checks <n>`）。
+3. 用 `gh pr merge <n> --squash --delete-branch` 合并，再经 `gh api` 确认 `.merged=true`。若合并报 `Pull Request is not mergeable`，读 `gh pr view <n> --json state,mergedAt,mergeCommit`：`CLOSED` 的 PR 已被重建/关闭——列出仍打开的 PR 继续处理，不要对死 PR 重试。
+4. 合并后：`git fetch origin master`、`git merge --ff-only origin/master`、`npm ci`，用 `npm ls` 核对版本，再重建所有受影响的 vendor 包（`node scripts/build-sqlserver.mjs`、`build-codemirror.mjs`、`build-mongodb.mjs`），按俄语只提交 `vendor/*.cjs`。
+5. 冲突的 PR：要么请求 `@dependabot rebase`，要么手工应用 bump（devDependencies 用 `npm install --save-dev <pkg>@<ver>`，optionalDependencies 用 `npm install --save-optional <pkg>@<ver>`），让 `package-lock.json` 对齐，附说明评论关闭 PR，重建受影响的 vendor 包，跑适配器/传输测试与全量，并在 `CHANGELOG.md` 单列一条。
 
 ## 开发陷阱
 
 ### 行尾必须 LF（否则 3 条契约用例必红）
 
-`.gitattributes` 强制 `* text=auto eol=lf`。原因：`tests/scripts/hotfix.spec.ts` 把 `patches/*.patch` 的 `+` 行与 `scripts/hotfix-core.mjs` 的内置块**逐字节**比对，且要求 `git apply` 的结果与内置替换结果逐字节一致。Windows 默认 `core.autocrlf=true` 时，`git apply` 产出 CRLF 而内置块是 LF → 三条 `patch applies cleanly to the pristine upstream ... via git apply` 用例必红（`hotfix.spec.ts` 的 `gitApplyContract`，约 383 行）。补丁文件本身也必须 LF，否则在 Linux/CI 上 apply 会把 CR 带进目标文件。
+`.gitattributes` 强制 `* text=auto eol=lf`。原因：`tests/scripts/hotfix.spec.ts` 把 `patches/*.patch` 的 `+` 行与 `scripts/hotfix-core.mjs` 的内置块**逐字节**比对，且要求 `git apply` 的结果与内置替换结果逐字节一致。Windows 默认 `core.autocrlf=true` 时，`git apply` 产出 CRLF 而内置块是 LF → 三条 `patch applies cleanly to the pristine upstream ... via git apply` 用例必红（`hotfix.spec.ts` 的 `gitApplyContract`，约 383 行）。补丁文件本身也必须 LF，否则在 Linux/CI 上 apply 会把 CR 带进目标文件。同一规则也保护基于索引的 `client.js` 改动：算偏移前先归一为 LF。
 
 本机验证与临时规避：
 
 ```bash
-git config --get core.autocrlf                       # true 就是踩坑前提
+git config --get core.autocrlf                       # true means you are in the trap
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf \
   GIT_CONFIG_VALUE_0=false npx vitest run tests/scripts/hotfix.spec.ts
-# 实测：autocrlf=true → 3 红；上面这条 → 32 全过
+# measured: autocrlf=true → 3 red; the command above → 32 all pass
 ```
 
 根治是按 `.gitattributes` 重新 checkout，而不是长期靠环境变量绕过。
@@ -261,14 +327,23 @@ node -e "for (const p of ['tedious','pg-connection-string','semver']) { try { re
 
 ```bash
 node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"
-# 返回 IP = 劫持；返回 ENOTFOUND = 环境正常
+# returns an IP = hijacked; returns ENOTFOUND = environment normal
 ```
+
+### 驱动缺失提示必须与真实原因对应
+
+本地模块缺少命名导出（例如 `lib/adapters/sql-shared/common.ts` 的 `escapeLikePattern`）不等于缺少 npm 包。按真实错误分支：只有 `ERR_MODULE_NOT_FOUND` 才可说「安装/构建后重试：npm install <pkg>」；对 `SyntaxError: The requested module ... does not provide an export named ...` 及其他导入失败，应要求重建/重装插件并重启 DSH。动依赖前先确认 `package.json`/`package-lock.json` 未改动，并比较仓库 `dist/` 与配置档 `dist/` 的导出；用 `file:///` 动态 import 配置档路径证明可加载。测试覆盖两条消息分支并跑 typecheck。
+
+### PowerShell 引号与 `gh` JSON
+
+非平凡的 Node 工作写进 `.mjs` 文件，不要用带嵌套引号的 `node -e`：PowerShell 会剥掉引号，脚本还没干活就失败。用 `gh` 时先把输出赋给变量再转换一次（`$j = gh api ... | Out-String | ConvertFrom-Json`），然后遍历 `$j.workflow_runs` 或 `$j`；不要在同一条管道里把 `gh --json` 交给内联 `-f` 格式化。
 
 ## 验证纪律
 
-- bug 修复先写复现失败的测试，再定位根因、在共享函数一处修；禁止顺手重构无关代码。
-- 只跑相关测试：`npx vitest run tests/adapters-sql/<相关>.test.ts`；改 HTTP 路由配 `tests/http/api.spec.ts`，改 guard 配 `tests/guard/classify.spec.ts` + `challenge.spec.ts`，改 store 配 `tests/store/<相关>.spec.ts`，改前端配 `tests/client/<相关>.spec.ts`。
-- 全量基线（`npm run build` 之后，本机 pnpm + Windows）：67 个测试文件、1269 条，**1200 passed / 0 failed / 69 skipped**（2026-11-05 实测，`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false npx vitest run`）。历史上曾出现 4 条已知失败 = 3 条行尾（`.gitattributes` 未生效，加 `core.autocrlf=false` 可全绿）+ 1 条 DNS 劫持（`host.invalid` 被解析到 `198.18.0.x`），后者随本机 DNS 状态变化可能自动通过，**不是代码修复，不得据此宣称回归消失**；核对方式 `node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"`，返回 IP 即劫持、返回 ENOTFOUND 即正常。验收按「失败集合对比」而非绝对数字。
+- 修 bug 先写复现失败的测试，再定位根因、在共享函数一处修；禁止顺手重构无关代码。
+- 只跑相关测试：`npx vitest run tests/adapters-sql/<相关>.test.ts`；改 HTTP 路由配 `tests/http/api.spec.ts`，改 guard 配 `tests/guard/classify.spec.ts` + `challenge.spec.ts`，改 store 配 `tests/store/<相关>.spec.ts`，改前端配 `npx vitest run tests/client`。聚焦套件绿了再跑全量。
+- 全量基线（`npm run build` 之后，本机 Windows）：**1707 条，1670 passed / 0 failed / 37 skipped**（2026-11-26 实测，`core.autocrlf=false` 下 `--reporter=json --outputFile=.tmp-tests.json`）；客户端套件 21 文件 / 341 条。历史上曾出现 4 条已知失败 = 3 条行尾（`.gitattributes` 未生效，加 `core.autocrlf=false` 可全绿）+ 1 条 DNS 劫持（`host.invalid` 被解析到 `198.18.0.x`），后者随本机 DNS 状态变化可能自动通过，**不是代码修复，不得据此宣称回归消失**；核对方式 `node -e "require('node:dns').lookup('host.invalid',(e,a)=>console.log(e?e.code:a))"`，返回 IP 即劫持、返回 ENOTFOUND 即正常。验收按「失败集合对比」而非绝对数字。
+- 界面验收：`node --check client/client.js`、`npx vitest run tests/client`、`tsc -p tsconfig.json --noEmit`，再跑全量 JSON 报告。附上预览截图与配置档 SHA-256 对比；源码级测试全绿本身不是视觉证据。
 - 变异测试：`npx stryker run`，只覆盖 `lib/index.ts` 与 `lib/http/index.ts`；存活变异体要补强用例。新增 `GET/PUT /api/transfer-config` 路由位于 `lib/http/index.ts` 的 mutate 范围内，需按路由契约断言补强；新 store/Redis 读写端不在 stryker mutate 范围，需手工做等价变异（如保存/回填字段删除、cursor 终止条件、TTL 边界、DUMP/RESTORE 分支）验证用例有效性。
-- 注释与提交信息用简体中文；提交格式 `类型(范围): 描述`，类型取：新增/修复/文档/重构/测试/性能/杂项。
+- 注释与提交信息：`client/client.js` 源码注释保持上游原样（中文）；本 fork 的提交信息用俄语，格式 `Тип(область): описание`（`Новое`/`Исправление`/`Документация`/`Рефакторинг`/`Тесты`/`Производительность`/`Прочее`），例如 `Прочее(зависимости): …` 或 `Новое(клиент): …`。
 - Windows 环境：无 shell 时 spawn npm 需写 `npm.cmd`。
