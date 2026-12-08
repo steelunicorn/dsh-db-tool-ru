@@ -1951,6 +1951,13 @@ var require_utils2 = __commonJS({
     var TYPE_SIZE = /^\w*$/;
     var escapesQuotedIdentifier = (name) => String(name).replace(/]]/g, "").includes("]");
     var ODBC_PREFIX = /^(?:\[Microsoft\]\[ODBC Driver Manager\] |\[unixODBC\]\[Driver Manager\]|\[Microsoft\]\[[^\]]+\](?:\[SQL Server\])?)/;
+    var thrownMessage = function(value) {
+      try {
+        return String(value);
+      } catch (e) {
+        return Object.prototype.toString.call(value);
+      }
+    };
     module2.exports = {
       objectHasProperty: (object, property) => Object.prototype.hasOwnProperty.call(object, property),
       isValidParameterName: (name) => {
@@ -2010,6 +2017,7 @@ var require_utils2 = __commonJS({
         return column;
       },
       stripOdbcPrefix: (message) => typeof message === "string" ? message.replace(ODBC_PREFIX, "") : message,
+      thrownMessage,
       INCREMENT,
       IDS: {
         get: IDS.get.bind(IDS),
@@ -2163,10 +2171,11 @@ var require_datatypes = __commonJS({
       }
       return value;
     };
+    var SQL_NAMES = { Variant: "sql_variant" };
     for (const key in TYPES) {
       if (objectHasProperty2(TYPES, key)) {
         const value = TYPES[key];
-        value.declaration = key.toLowerCase();
+        value.declaration = objectHasProperty2(SQL_NAMES, key) ? SQL_NAMES[key] : key.toLowerCase();
         module2.exports.DECLARATIONS[value.declaration] = value;
         ((key2, value2) => {
           value2[inspect] = () => `[sql.${key2}]`;
@@ -2453,12 +2462,55 @@ var require_table = __commonJS({
   }
 });
 
+// node_modules/mssql/lib/error/request-error.js
+var require_request_error = __commonJS({
+  "node_modules/mssql/lib/error/request-error.js"(exports2, module2) {
+    "use strict";
+    var MSSQLError = require_mssql_error();
+    var { stripOdbcPrefix } = require_utils2();
+    var RequestError = class extends MSSQLError {
+      /**
+       * Creates a new RequestError.
+       *
+       * @param {String} message Error message.
+       * @param {String} [code] Error code.
+       */
+      constructor(message, code) {
+        super(message, code);
+        if (message instanceof Error) {
+          const codeNumber = typeof message.code === "number" ? message.code : void 0;
+          if (message.info) {
+            this.number = message.info.number || codeNumber;
+            this.lineNumber = message.info.lineNumber;
+            this.state = message.info.state || message.sqlstate;
+            this.class = message.info.class;
+            this.serverName = message.info.serverName;
+            this.procName = message.info.procName;
+          } else {
+            this.number = codeNumber;
+            this.lineNumber = message.lineNumber;
+            this.state = message.sqlstate;
+            this.class = message.severity;
+            this.serverName = message.serverName;
+            this.procName = message.procName;
+          }
+        }
+        this.name = "RequestError";
+        this.message = stripOdbcPrefix(this.message);
+      }
+    };
+    module2.exports = RequestError;
+  }
+});
+
 // node_modules/mssql/lib/shared.js
 var require_shared = __commonJS({
   "node_modules/mssql/lib/shared.js"(exports2, module2) {
     "use strict";
     var { TYPES } = require_datatypes();
     var Table = require_table();
+    var RequestError = require_request_error();
+    var { thrownMessage } = require_utils2();
     var PromiseLibrary = Promise;
     var driver = {};
     var map = [];
@@ -2528,10 +2580,21 @@ var require_shared = __commonJS({
           return TYPES.NVarChar;
       }
     };
+    var valueHandlerError = function(thrown) {
+      let err;
+      try {
+        err = new RequestError(thrown instanceof Error ? thrown : new Error(thrownMessage(thrown)), "EREQUEST");
+      } catch (e) {
+        err = new RequestError(new Error("A value handler threw a value that cannot be read.", { cause: thrown }), "EREQUEST");
+      }
+      err.code = "EREQUEST";
+      return err;
+    };
     module2.exports = {
       driver,
       getTypeByValue,
-      map
+      map,
+      valueHandlerError
     };
     Object.defineProperty(module2.exports, "Promise", {
       get: () => {
@@ -2568,46 +2631,6 @@ var require_prepared_statement_error = __commonJS({
       }
     };
     module2.exports = PreparedStatementError;
-  }
-});
-
-// node_modules/mssql/lib/error/request-error.js
-var require_request_error = __commonJS({
-  "node_modules/mssql/lib/error/request-error.js"(exports2, module2) {
-    "use strict";
-    var MSSQLError = require_mssql_error();
-    var { stripOdbcPrefix } = require_utils2();
-    var RequestError = class extends MSSQLError {
-      /**
-       * Creates a new RequestError.
-       *
-       * @param {String} message Error message.
-       * @param {String} [code] Error code.
-       */
-      constructor(message, code) {
-        super(message, code);
-        if (message instanceof Error) {
-          if (message.info) {
-            this.number = message.info.number || message.code;
-            this.lineNumber = message.info.lineNumber;
-            this.state = message.info.state || message.sqlstate;
-            this.class = message.info.class;
-            this.serverName = message.info.serverName;
-            this.procName = message.info.procName;
-          } else {
-            this.number = message.code;
-            this.lineNumber = message.lineNumber;
-            this.state = message.sqlstate;
-            this.class = message.severity;
-            this.serverName = message.serverName;
-            this.procName = message.procName;
-          }
-        }
-        this.name = "RequestError";
-        this.message = stripOdbcPrefix(this.message);
-      }
-    };
-    module2.exports = RequestError;
   }
 });
 
@@ -2812,7 +2835,7 @@ var require_connection_pool = __commonJS({
           this.config.options.instanceName = namedServer[2];
         }
         if (typeof this.config.options.useColumnNames !== "undefined" && this.config.options.useColumnNames !== true) {
-          const ex = new MSSQLError("Invalid options `useColumnNames`, use `arrayRowMode` instead");
+          const ex = new MSSQLError("Invalid options `useColumnNames`, use `arrayRowMode` instead", "EARGS");
           if (typeof callback === "function") {
             return setImmediate(callback, ex);
           }
@@ -3564,7 +3587,8 @@ var require_transaction = __commonJS({
     var ISOLATION_LEVEL_NAMES = Object.fromEntries(
       Object.entries(ISOLATION_LEVEL).map(([name, value]) => [value, name])
     );
-    var Transaction = class _Transaction extends EventEmitter {
+    var isIsolationLevel = (level) => Object.values(ISOLATION_LEVEL).includes(level);
+    var Transaction = class extends EventEmitter {
       /**
        * Create new Transaction.
        *
@@ -3576,7 +3600,7 @@ var require_transaction = __commonJS({
         IDS.add(this, "Transaction");
         debug("transaction(%d): created", IDS.get(this));
         this.parent = parent || globalConnection.pool;
-        this.isolationLevel = _Transaction.defaultIsolationLevel;
+        this.isolationLevel = this.constructor.defaultIsolationLevel;
         this.name = "";
         this.overrides = {};
         if (Number.isFinite(overrides?.requestTimeout) && overrides.requestTimeout >= 0) {
@@ -3624,7 +3648,7 @@ var require_transaction = __commonJS({
       /**
        * Begin a transaction.
        *
-       * @param {Number} [isolationLevel] Controls the locking and row versioning behavior of TSQL statements issued by a connection.
+       * @param {Number} [isolationLevel] Controls the locking and row versioning behavior of TSQL statements issued by a connection. One of `ISOLATION_LEVEL`. If undefined or null, the isolationLevel property is used.
        * @param {basicCallback} [callback] A callback which is called after transaction has began, or an error has occurred. If omited, method returns Promise.
        * @return {Transaction|Promise}
        */
@@ -3675,14 +3699,14 @@ var require_transaction = __commonJS({
         this._aborted = false;
         this._abortReason = null;
         this._rollbackRequested = false;
-        if (isolationLevel) {
-          if (Object.keys(ISOLATION_LEVEL).some((key) => {
-            return ISOLATION_LEVEL[key] === isolationLevel;
-          })) {
-            this.isolationLevel = isolationLevel;
-          } else {
-            throw new TransactionError("Invalid isolation level.");
+        if (isolationLevel != null) {
+          if (!isIsolationLevel(isolationLevel)) {
+            throw new TransactionError("Invalid isolation level.", "EARGS");
           }
+          this.isolationLevel = isolationLevel;
+        }
+        if (!isIsolationLevel(this.isolationLevel)) {
+          return setImmediate(callback, new TransactionError("Invalid isolation level.", "EARGS"));
         }
         if (!this.parent) {
           return setImmediate(callback, new TransactionError("No connection is specified for that transaction.", "ENOCONN"));
@@ -3760,11 +3784,7 @@ var require_transaction = __commonJS({
        * @return {Request}
        */
       request(config) {
-        const overrides = { ...this.overrides };
-        if (Number.isFinite(config?.requestTimeout) && config.requestTimeout >= 0) {
-          overrides.requestTimeout = config.requestTimeout;
-        }
-        return new shared.driver.Request(this, overrides);
+        return new shared.driver.Request(this, config);
       }
       /**
        * Rollback a transaction.
@@ -3850,7 +3870,7 @@ var require_prepared_statement = __commonJS({
         this._handle = 0;
         this.prepared = false;
         this.parameters = {};
-        this.overrides = {};
+        this.overrides = { ...this.parent?.overrides };
         if (Number.isFinite(overrides?.requestTimeout) && overrides.requestTimeout >= 0) {
           this.overrides.requestTimeout = overrides.requestTimeout;
         }
@@ -4271,7 +4291,7 @@ var require_request = __commonJS({
         this.parameters = {};
         this.stream = null;
         this.arrayRowMode = null;
-        this.overrides = {};
+        this.overrides = { ...this.parent?.overrides };
         if (Number.isFinite(overrides?.requestTimeout) && overrides.requestTimeout >= 0) {
           this.overrides.requestTimeout = overrides.requestTimeout;
         }
@@ -63023,7 +63043,9 @@ var require_connection_pool2 = __commonJS({
           }
           tedious.connect((err) => {
             if (err) {
-              err = new ConnectionError(err);
+              const first = err instanceof AggregateError && err.errors[0] instanceof Error ? err.errors[0] : null;
+              err = new ConnectionError(err, first?.code);
+              if (first && !err.message) err.message = first.message;
               return rejectOnce(err);
             }
             debug("connection(%d): established", IDS.get(tedious));
@@ -63467,7 +63489,7 @@ var require_request3 = __commonJS({
     var { TYPES, DECLARATIONS, declare, cast } = require_datatypes();
     var Table = require_table();
     var { PARSERS: UDT } = require_udt2();
-    var { valueHandler } = require_shared();
+    var { valueHandler, valueHandlerError } = require_shared();
     var JSON_COLUMN_ID = "JSON_F52E2B61-18A1-11d1-B105-00805F49916B";
     var XML_COLUMN_ID = "XML_F52E2B61-18A1-11d1-B105-00805F49916B";
     var MAX = 65535;
@@ -63743,6 +63765,25 @@ var require_request3 = __commonJS({
         }
       }
       /*
+      Add the error that tedious gives the callback of a request to `errors`, and emit it in stream
+      mode. `errors` already has each error from the server, because the connection emits each one
+      while the request runs. So only an error that tedious makes, such as a timeout, is new. When
+      the server sends two or more errors, tedious 15+ gives one AggregateError that holds them all.
+      They are the last errors in `errors`, so each one is compared with the error in its position.
+      */
+      _addCallbackError(err, errors) {
+        if (!err) return;
+        const reported = Array.isArray(err.errors) ? err.errors : [err];
+        const start = errors.length - reported.length;
+        reported.forEach((e, i) => {
+          const collected = errors[start + i];
+          if (collected && collected.message === e.message) return;
+          e = new RequestError(e, "EREQUEST");
+          if (this.stream) this.emit("error", e);
+          errors.push(e);
+        });
+      }
+      /*
       Execute specified sql batch.
       */
       _batch(batch, callback) {
@@ -63909,6 +63950,13 @@ var require_request3 = __commonJS({
           let isChunkedRecordset = false;
           let chunksBuffer = null;
           let hasReturned = false;
+          let handlerError = null;
+          let handlerErrorAt = 0;
+          const failOnValueHandler = (thrown) => {
+            handlerError = valueHandlerError(thrown);
+            handlerErrorAt = errors.length;
+            if (this.stream) this.emit("error", handlerError);
+          };
           const handleError = (doReturn, connection, info) => {
             let err2 = new Error(info.message);
             err2.info = info;
@@ -63970,13 +64018,8 @@ var require_request3 = __commonJS({
             };
             debug("request(%d): query", IDS.get(this), command);
             const req = new tds.Request(command, (err3) => {
-              (err3?.errors ? err3.errors : [err3]).forEach((e, i, { length }) => {
-                if (e && (!errors.length || errors.length && errors.length >= length && e.message !== errors[errors.length - length + i].message)) {
-                  e = new RequestError(e, "EREQUEST");
-                  if (this.stream) this.emit("error", e);
-                  errors.push(e);
-                }
-              });
+              this._addCallbackError(err3, errors);
+              if (handlerError) errors.splice(handlerErrorAt, 0, handlerError);
               if (batchHasOutput) {
                 if (!this.stream) batchLastRow = recordsets.pop()?.[0];
                 for (const name in batchLastRow) {
@@ -64062,7 +64105,7 @@ var require_request3 = __commonJS({
                 }
                 chunksBuffer = null;
                 if (this.stream) {
-                  this.emit("row", row);
+                  if (!handlerError) this.emit("row", row);
                 } else {
                   recordset.push(row);
                 }
@@ -64092,6 +64135,7 @@ var require_request3 = __commonJS({
             });
             req.on("row", (columns2) => {
               if (!recordset) recordset = [];
+              if (handlerError) return;
               if (isChunkedRecordset) {
                 return chunksBuffer.push(columns2[0].value);
               }
@@ -64101,7 +64145,11 @@ var require_request3 = __commonJS({
                 row = {};
               }
               for (const col of columns2) {
-                col.value = valueCorrection(col.value, col.metadata);
+                try {
+                  col.value = valueCorrection(col.value, col.metadata);
+                } catch (e) {
+                  return failOnValueHandler(e);
+                }
                 if (this.arrayRowMode) {
                   row.push(col.value);
                 } else {
@@ -64222,6 +64270,13 @@ var require_request3 = __commonJS({
           let isChunkedRecordset = false;
           let chunksBuffer = null;
           let hasReturned = false;
+          let handlerError = null;
+          let handlerErrorAt = 0;
+          const failOnValueHandler = (thrown) => {
+            handlerError = valueHandlerError(thrown);
+            handlerErrorAt = errors.length;
+            if (this.stream) this.emit("error", handlerError);
+          };
           const handleError = (doReturn, connection, info) => {
             let err2 = new Error(info.message);
             err2.info = info;
@@ -64298,11 +64353,8 @@ var require_request3 = __commonJS({
               debug("request(%d): execute %s %O", IDS.get(this), procedure, logParams);
             }
             const req = new tds.Request(procedureName, (err3) => {
-              if (err3 && (!errors.length || errors.length && err3.message !== errors[errors.length - 1].message)) {
-                err3 = new RequestError(err3, "EREQUEST");
-                if (this.stream) this.emit("error", err3);
-                errors.push(err3);
-              }
+              this._addCallbackError(err3, errors);
+              if (handlerError) errors.splice(handlerErrorAt, 0, handlerError);
               delete this._cancel;
               let error;
               if (errors.length && !this.stream) {
@@ -64344,6 +64396,7 @@ var require_request3 = __commonJS({
             });
             req.on("row", (columns2) => {
               if (!recordset) recordset = [];
+              if (handlerError) return;
               if (isChunkedRecordset) {
                 return chunksBuffer.push(columns2[0].value);
               }
@@ -64353,7 +64406,11 @@ var require_request3 = __commonJS({
                 row = {};
               }
               for (const col of columns2) {
-                col.value = valueCorrection(col.value, col.metadata);
+                try {
+                  col.value = valueCorrection(col.value, col.metadata);
+                } catch (e) {
+                  return failOnValueHandler(e);
+                }
                 if (this.arrayRowMode) {
                   row.push(col.value);
                 } else {
@@ -64403,7 +64460,7 @@ var require_request3 = __commonJS({
                 }
                 chunksBuffer = null;
                 if (this.stream) {
-                  this.emit("row", row);
+                  if (!handlerError) this.emit("row", row);
                 } else {
                   recordset.push(row);
                 }
