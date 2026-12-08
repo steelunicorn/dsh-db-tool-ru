@@ -169,6 +169,8 @@ DatabaseManager({ action: "export_to_file", conn_id: "c1",
                   path: "fn/pdt_income_storageobject_t.sql", create_dirs: true })
 ```
 
+数据浏览面板可把当前表/列以引用记号插入对话输入框：对象树表行或面包屑行悬停浮现的 @ 图标点击即插入该表 `@db:<连接id>/<库名>[/<模式>]/<表名>`；结构页**双击字段行**（或行内 @ 按钮）、数据预览**双击列头**（或列头 @ 按钮）即插入该字段 `@col:<连接id>/<库名>[/<模式>]/<表名>/<列名>`，对话中渲染为引用 chip。用户消息出现这两类记号时按以下约定处理：
+
 - `sql` and `path` are required; `path` must be a **relative path inside the project directory** (the project directory is the authorization key); absolute paths, `..`, drive letters, `CON` and the like are all rejected.
 - `format`: `text` (default, requires 1 row × 1 column, the value is written verbatim, newlines are not normalized and no `\n` is appended), `json` (`JSON.stringify(rows, null, 2)` + trailing newline), `csv` (column-name header + RFC 4180, `\r\n`). Encoding is UTF-8 without BOM.
 - `overwrite` (default false, `FILE_EXISTS` if it already exists), `create_dirs` (default false, `PARENT_MISSING` if the parent directory is missing), `allow_empty` (default false, `EMPTY_RESULT` on 0 rows or `NULL`).

@@ -1227,7 +1227,9 @@ window.__ModuleLoader__.load({
 					console.warn("[dsh-db-tool] @引用：会话作用域不存在（sessionId=", sessionId, "）");
 					return "unsupported";
 				}
-				const conv = sctx.conversation;
+				// conversation 解析对齐宿主自身 scopedConversation 的取法（dsh-client-ui-conversation/apply：
+				// sessions.scope(id) 后走 sctx.get("conversation")）；旧宿主 scope ctx 无 get 时回落属性读取
+				const conv = typeof sctx.get === "function" ? sctx.get("conversation") : sctx.conversation;
 				const input = conv && conv.input ? conv.input.for(sctx) : undefined;
 				const actions = input && input.actions;
 				if (!actions || typeof actions.captureInsertion !== "function" || typeof actions.insertText !== "function") {
@@ -5678,10 +5680,9 @@ window.__ModuleLoader__.load({
 			kindLabel, groupByKind,
 			ManageView, GrantsView,
 			BrowseTree, BrowsePane, PreviewGrid,
-			DB_MENTION_NS, COL_MENTION_NS, encodeMentionSegment, decodeMentionSegment,
-			buildDbMention, buildDbColMention, parseDbMention, parseDbColMention,
-			DB_MENTION_RULE, mentionRuleMatch, DbTableChip, DbColumnChip, insertDbMention,
 			FILTER_OPS, FILTER_VALUELESS, FILTER_TWO_VALUES,
+			buildDbMention, buildDbColMention, parseDbMention, parseDbColMention,
+			DB_MENTION_RULE, DbTableChip, DbColumnChip, insertDbMention,
 		};
 		return module.exports;
 	},
