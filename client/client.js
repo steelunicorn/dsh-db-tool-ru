@@ -948,6 +948,13 @@ window.__ModuleLoader__.load({
 			browseHiddenGrant: "Скрыто подключений без доступа: {n}",
 			mentionHint: "Вставить текущую таблицу ссылкой @db: в поле ввода чата — после отправки помощник сможет прочитать её данные",
 			mentionColHint: "Вставить этот столбец ссылкой @col: в поле ввода чата — после отправки помощник сможет прочитать его структуру и данные",
+			mentionColDblHint: "Двойной щелчок — вставить ссылку @col: на этот столбец",
+			mentionDbHint: "Вставить текущую базу в поле чата как ссылку @database:, чтобы после отправки ассистент мог посмотреть её структуру",
+			mentionRowHint: "Вставить эту строку в поле чата как ссылку @row:, чтобы после отправки ассистент нашёл её по условиям ключа",
+			filterValuesTitle: "Фильтр по значениям",
+			filterValuesOpen: "Фильтр по значениям",
+			filterValuesCount: "{n} выбрано",
+			filterValuesLoading: "Загрузка значений…",
 			mentionCopied: "Поле ввода чата недоступно: ссылка скопирована, вставьте её в чат",
 			objects: "Объекты",
 			cellValue: "Полное значение",
@@ -3757,14 +3764,6 @@ window.__ModuleLoader__.load({
 										"aria-label": t("cellFilterAdd") + " · " + c,
 										onClick: () => props.onFilterColumn(c),
 									}, "≡") : null,
-									// 列头 @ 按钮（辅手势，行悬停浮现）：与双击等效，均为插入该字段引用
-									props.onMentionColumn ? React.createElement("span", { className: "dbt-rowactions" },
-										React.createElement("button", {
-											className: "dbt-mention-btn", type: "button",
-											title: t("mentionColHint"), "aria-label": t("mentionColHint") + "：" + c,
-											onClick: (e) => { e.stopPropagation(); props.onMentionColumn(c); },
-											onKeyDown: (e) => e.stopPropagation(),
-										}, "@")) : null,
 								))),
 							),
 							React.createElement(
