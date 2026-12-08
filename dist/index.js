@@ -27,6 +27,19 @@ import { handleDbToolRequest } from './http/index.js';
 export const inject = ['webServer', 'sessions', 'tools', 'connection'];
 const TOOL_DESCRIPTION = `Database management tool (dsh-db-tool-ru): runs queries, writes and scripts against the configured database connections.
 
+引用记号（@database: / @db: / @col:）
+
+A user message may carry a reference inserted from the Data panel: \`@database:<conn_id>/<database>\`,
+\`@db:<conn_id>/<database>[/<schema>]/<table>\` or \`@col:<conn_id>/<database>[/<schema>]/<table>/<column>\`.
+
+- **These are not file paths**: no such files exist — never open them with file-reading tools, and do not echo the token verbatim as if it were plain text.
+- **How to split segments**: for \`@database:\` the 1st segment is \`conn_id\` and the 2nd is \`database\`; to learn the database's structure call \`schema\` without \`table\` (it lists databases or schemas). For \`@db:\` the 1st segment is \`conn_id\`; when a 3rd segment (schema) is present, pass \`database\` as \`"<database>.<schema>"\`, otherwise pass the 2nd segment; the last segment is the table name. For \`@col:\` locate the table by the \`@db:\` rules and treat the last segment as the column name.
+- **URL escapes**: \`%XX\` inside a segment (an encoded space or \`/\`) must be decoded before it is passed as a parameter.
+- **Read live data**: a reference is only a pointer, not ready-made structure or rows — call \`schema\` when the shape is unclear, and \`query\` (SELECT the column) or \`preview\` for values.
+- Grants and confirmations are unchanged: a reference never bypasses the project's ro/rw grant or the dangerous-operation confirmation flow.
+- **\`@row:\` points at one row**: the last segment is a primary-key condition (\`col=value\`, several conditions joined by \`&\`). Locate the table by the \`@db:\` rules and read that row with \`query\`: build \`WHERE <col> = ?\` for every condition and pass the values as bound parameters. A \`@row:\` reference is the locator of the row that was open, not a snapshot of its values — the row may have changed or been deleted.
+- \`@row:\` tokens show up together with the other references (\`@database:\`, \`@db:\`, \`@col:\`) and are listed the same way in the header line above.
+
 Permission model (must be respected):
 - For the current project every connection is granted either ro (read-only) or rw (read/write); all business operations on a connection without a grant are rejected.
 - A grant may also carry a database allowlist: access opens only to the databases the user ticked in the panel, so a connection with a fresh grant has no reachable database until something is ticked (DATABASE_NOT_GRANTED names the panel; the user must tick the databases themselves — never work around it).
