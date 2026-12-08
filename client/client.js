@@ -1703,7 +1703,7 @@ window.__ModuleLoader__.load({
 				// 授权模式段：窄卡里三段文案（нет доступа / только чтение / чтение и запись）会互相撞车，
 				// 因此每段是「пиктограмма + подпись»：пиктограмма (⊘ / RO / RW) 与卡角徽标同一语言，
 				// 容器窄到放不下时只保留 пиктограмму —— 文案仍在 title / aria-label 里，语义不丢。
-				".dbt-seg{container-type:inline-size;}",
+				".dbt-seg-modes{container-type:inline-size;}",
 				".dbt-modecell{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;}",
 				".dbt-modeicon{flex:none;font-family:var(--dbt-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);font-size:var(--dbt-caption, 11px);font-weight:600;letter-spacing:.02em;}",
 				".dbt-modelabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
@@ -3162,7 +3162,7 @@ window.__ModuleLoader__.load({
 					// min-width:0 + 单行省略让窄卡长英文文案优雅降级（中文短文案不触发）
 					React.createElement(
 						"div",
-						{ className: "dbt-seg", role: "radiogroup", "aria-label": t("grantModeGroup", { name: c.name || c.id }), style: { marginTop: "auto", width: "100%", boxSizing: "border-box" } },
+						{ className: "dbt-seg dbt-seg-modes", role: "radiogroup", "aria-label": t("grantModeGroup", { name: c.name || c.id }), style: { marginTop: "auto", width: "100%", boxSizing: "border-box" } },
 						["", "ro", "rw"].map((mode) => {
 							// 文案既要有 пиктограмму, так и полную подпись: подпись скрывается CSS-контейнером,
 							// когда карточка узкая, поэтому доступное имя дублируем в aria-label и title.

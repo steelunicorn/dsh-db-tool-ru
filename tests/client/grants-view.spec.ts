@@ -47,7 +47,7 @@ describe('项目授权：卡片网格 + 三态着色', () => {
 	const card = cardIdx > 0 ? region.slice(cardIdx) : [];
 	const cardText = card.join('\n');
 	const headIdx = card.findIndex((l) => l.includes('className: "dbt-conncard-head"'));
-	const segIdx = card.findIndex((l) => l.includes('className: "dbt-seg"'));
+	const segIdx = card.findIndex((l) => l.includes('className: "dbt-seg'));
 	const dbIdx = card.findIndex((l) => l.includes('React.createElement(GrantDbPicker'));
 
 	it('卡片按模式着色，卡头含 kind 胶囊、名称与模式徽标', () => {
@@ -96,7 +96,11 @@ describe('项目授权：卡片网格 + 三态着色', () => {
 	});
 
 	it('窄卡只留图标：样式表按容器宽度隐藏 label', () => {
-		expect(src).toContain('.dbt-seg{container-type:inline-size;}');
+		// containment 只挂在 сегменте режимов: на общем .dbt-seg он схлопывал ширину
+		// обычных сегментов панели (SQL | Скрипт наезжал на «Форматировать»)
+		expect(src).toContain('.dbt-seg-modes{container-type:inline-size;}');
+		expect(src).not.toContain('.dbt-seg{container-type:inline-size;}');
+		expect(cardText).toContain('className: "dbt-seg dbt-seg-modes"');
 		expect(src).toContain('@container (max-width: 400px){.dbt-modecell .dbt-modelabel{display:none;}}');
 		expect(src).toContain('.dbt-modelabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}');
 	});
