@@ -63,7 +63,6 @@
 - `search_path` (необязательный, PostgreSQL): тело функции нередко ссылается на типы и функции без схемы (`citext`, `varlist`), а `pg_get_functiondef` возвращает текст как есть. Тогда укажите `search_path="sys, dbo, public"` — плагин выполнит файл в одном пакете с `set_config('search_path', …, true)`, то есть путь видимости действует только на этот запуск и не остаётся в соединении. С `params` параметр несовместим (пакетная инструкция идёт простым протоколом).
 
 Типичный сценарий переноса тела функции:
-
 ```text
 export_to_file(conn_id="<источник>", sql="select pg_get_functiondef(27896227) as d",
                path="fn/pdt_income_storageobject_t.sql", create_dirs=true)
