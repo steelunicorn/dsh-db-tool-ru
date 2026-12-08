@@ -169,7 +169,13 @@ DatabaseManager({ action: "export_to_file", conn_id: "c1",
                   path: "fn/pdt_income_storageobject_t.sql", create_dirs: true })
 ```
 
-数据浏览面板可把当前表/列以引用记号插入对话输入框：对象树表行或面包屑行悬停浮现的 @ 图标点击即插入该表 `@db:<连接id>/<库名>[/<模式>]/<表名>`；结构页**双击字段行**（或行内 @ 按钮）、数据预览**双击列头**（或列头 @ 按钮）即插入该字段 `@col:<连接id>/<库名>[/<模式>]/<表名>/<列名>`，对话中渲染为引用 chip。用户消息出现这两类记号时按以下约定处理：
+数据浏览面板可把当前库/表/列以引用记号插入对话输入框（对话中渲染为引用 chip）：
+
+- **库引用**：对象树库行或面包屑库段的常显 @ 图标点击即插入 `@database:<连接id>/<库名>`。
+- **表引用**：对象树表行或面包屑表名的常显 @ 图标点击即插入 `@db:<连接id>/<库名>[/<模式>]/<表名>`。
+- **字段引用**：结构页**双击字段行**（或行内 @ 按钮）、数据预览**双击列头**（或列头 @ 按钮）即插入 `@col:<连接id>/<库名>[/<模式>]/<表名>/<列名>`。
+
+用户消息出现这三类记号时按以下约定处理：
 
 - `sql` and `path` are required; `path` must be a **relative path inside the project directory** (the project directory is the authorization key); absolute paths, `..`, drive letters, `CON` and the like are all rejected.
 - `format`: `text` (default, requires 1 row × 1 column, the value is written verbatim, newlines are not normalized and no `\n` is appended), `json` (`JSON.stringify(rows, null, 2)` + trailing newline), `csv` (column-name header + RFC 4180, `\r\n`). Encoding is UTF-8 without BOM.
@@ -389,3 +395,17 @@ limit 1..200 (default 100). When nothing is found, do not assert "the table does
 - Under Redis ro use `SCAN` rather than `KEYS`; under Mongo ro only find/count-type ops are allowed.
 - Result sets have row limits (Oracle/DM 500, Mongo aggregate 500, Redis collection reads 500, preview 50); for complete data, page through and check `truncated`.
 - **SQL Server's ro strength is weaker than MySQL/PG**: SQL Server has no equivalent session-level read-only statement. Under ro the adapter's query gate has five layers: ① leading-word allowlist (select/with/show/describe/desc/explain/use/set/help/table); ② reject multiple statements (lexical level: any content after a top-level semicolon is rejected); ③ reject `SELECT ... INTO` (token level; an `into` inside a string/bracketed identifier/comment is not wrongly hit); ④ reject `WITH ... (INSERT|UPDATE|DELETE|MERGE)`; ⑤ reject `OPENQUERY`/`OPENROWSET`/`OPENDATASOURCE` (remote/external data sources execute arbitrary statements and cannot be audited, so even a legitimate read-only remote query is rejected). The service layer separately blocks execute, and the guard layer additionally requires confirmation for the same two kinds of "read head, write body". **Do not treat a ro connection as database-side read-only isolation**; when strong isolation is needed, switch to a database-side read-only account.
+
+## Database / table / column references (@database: / @db: / @col:)
+
+引用记号（@database: / @db: / @col:）
+
+A user message may carry a reference inserted from the Data panel: `@database:<conn_id>/<database>`,
+`@db:<conn_id>/<database>[/<schema>]/<table>` or `@col:<conn_id>/<database>[/<schema>]/<table>/<column>`.
+
+- **These are not file paths**: no such files exist — never open them with file-reading tools, and do not echo the token verbatim as if it were plain text.
+- **How to split segments**: for `@database:` the 1st segment is `conn_id` and the 2nd is `database`; to learn the database's structure call `schema` without `table` (it lists databases or schemas). For `@db:` the 1st segment is `conn_id`; when a 3rd segment (schema) is present, pass `database` as `"<database>.<schema>"`, otherwise pass the 2nd segment; the last segment is the table name. For `@col:` locate the table by the `@db:` rules and treat the last segment as the column name.
+- **URL escapes**: `%XX` inside a segment (an encoded space or `/`) must be decoded before it is passed as a parameter.
+- **Read live data**: a reference is only a pointer, not ready-made structure or rows — call `schema` when the shape is unclear, and `query` (SELECT the column) or `preview` for values.
+- Grants and confirmations are unchanged: a reference never bypasses the project's ro/rw grant or the dangerous-operation confirmation flow.
+
