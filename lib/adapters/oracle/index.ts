@@ -557,13 +557,17 @@ export async function createOracleAdapter(
         // 表 + 视图一次取全（UNION ALL 派生表统一排序/截断）：视图与表共用 describeTable
         // （ALL_TAB_COLUMNS）与 previewRows（SELECT *）路径，视图不列出即无法浏览视图数据；
         // 纯视图 schema 由 listDatabases 的 all_tables/all_views 并集保证可见。
-        // 注释同源 ALL_TAB_COMMENTS（视图注释也存此表），LEFT JOIN 不放大行数
+        // 注释同源 ALL_TAB_COMMENTS（视图注释也存此表），LEFT JOIN 不放大行数。
+        // 回收站表（BIN$ 前缀）与 IOT 溢出段（SYS_IOT_OVER_<object_id>，ALL_TABLES IOT_TYPE='IOT_OVERFLOW'）
+        // 不是可浏览/可传输的用户表，过滤防误选；11g 及更早不支持 FETCH FIRST，见 listTables 的分页兼容。
         const r = await withConn((c) => c.execute(
-          `SELECT name, obj_type, comments FROM (
+             `SELECT name, obj_type, comments FROM (
              SELECT t.table_name AS name, 'TABLE' AS obj_type, c.comments AS comments
              FROM all_tables t
              LEFT JOIN all_tab_comments c ON c.owner = t.owner AND c.table_name = t.table_name
              WHERE t.owner = :owner
+               AND t.table_name NOT LIKE 'BIN$%'
+               AND t.table_name NOT LIKE 'SYS\\_IOT\\_OVER\\_%' ESCAPE '\\'
              UNION ALL
              SELECT v.view_name, 'VIEW', cv.comments
              FROM all_views v
