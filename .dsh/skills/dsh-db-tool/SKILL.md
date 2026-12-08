@@ -347,3 +347,17 @@ Nontrivial Node work belongs in a `.mjs` file, not in `node -e` with nested quot
 - Mutation testing: `npx stryker run`, covering only `lib/index.ts` and `lib/http/index.ts`; surviving mutants need stronger cases. The added `GET/PUT /api/transfer-config` routes are inside `lib/http/index.ts`'s mutate range and need route-contract assertions; the new store/Redis read and write sides are outside stryker's mutate range and need manual equivalent mutations (such as deleting the save/restore fields, the cursor termination condition, TTL boundaries, the DUMP/RESTORE branch) to validate the effectiveness of the cases.
 - Source comments in `client/client.js` stay as upstream (Chinese); commit messages in this fork are Russian in the format `Тип(область): описание` (`Новое`/`Исправление`/`Документация`/`Рефакторинг`/`Тесты`/`Производительность`/`Прочее`), for example `Прочее(зависимости): …` or `Новое(клиент): …`.
 - Windows environment: spawning npm without a shell requires `npm.cmd`.
+
+## References inserted from the Data panel (@database: / @db: / @col: / @row:)
+
+A user message may carry a reference inserted from the Data panel: `@database:<conn_id>/<database>`,
+`@db:<conn_id>/<database>[/<schema>]/<table>`, `@col:<conn_id>/<database>[/<schema>]/<table>/<column>`
+or `@row:<conn_id>/<database>[/<schema>]/<table>/<primary-key condition>`.
+
+- **These are not file paths**: no such files exist — never open them with file-reading tools, and do not echo the token verbatim as if it were plain text.
+- **How to split segments**: for `@database:` the 1st segment is `conn_id` and the 2nd is `database`; to learn the database's structure call `schema` without `table` (it lists databases or schemas). For `@db:` the 1st segment is `conn_id`; when a 3rd segment (schema) is present, pass `database` as `"<database>.<schema>"`, otherwise pass the 2nd segment; the last segment is the table name. For `@col:` locate the table by the `@db:` rules and treat the last segment as the column name.
+- **URL escapes**: `%XX` inside a segment (an encoded space or `/`) must be decoded before it is passed as a parameter.
+- **Read live data**: a reference is only a pointer, not ready-made structure or rows — call `schema` when the shape is unclear, and `query` (SELECT the column) or `preview` for values.
+- Grants and confirmations are unchanged: a reference never bypasses the project's ro/rw grant or the dangerous-operation confirmation flow.
+- **`@row:` points at one row**: the last segment is a primary-key condition (`col=value`, several conditions joined by `&`). Locate the table by the `@db:` rules and read that row with `query`: build `WHERE <col> = ?` for every condition and pass the values as bound parameters. A `@row:` reference is the locator of the row that was open, not a snapshot of its values — the row may have changed or been deleted.
+- `@row:` tokens show up together with the other references (`@database:`, `@db:`, `@col:`) and are listed the same way in the header line above.

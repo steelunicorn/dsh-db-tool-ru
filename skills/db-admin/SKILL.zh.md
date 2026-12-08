@@ -387,3 +387,17 @@ limit 1..200（默认 100）。搜不到时不要断言「表不存在」，换 
 - Redis ro 下用 `SCAN` 而非 `KEYS`；Mongo ro 下只允许 find/count 类 op。
 - 结果集有行数上限（Oracle/达梦 500、Mongo aggregate 500、Redis 集合读 500、preview 50），要完整数据请分页推进并检查 `truncated`。
 - **SQL Server 的 ro 强度弱于 MySQL/PG**：SQL Server 没有等价的会话级只读语句。ro 下适配器 query 闸门有五道：① 首词白名单（select/with/show/describe/desc/explain/use/set/help/table）；② 拒绝多语句（词法级：顶层分号之后出现任何内容即拒）；③ 拒绝 `SELECT ... INTO`（token 级，字符串/方括号标识符/注释内的 into 不误伤）；④ 拒绝 `WITH ... (INSERT|UPDATE|DELETE|MERGE)`；⑤ 拒绝 `OPENQUERY`/`OPENROWSET`/`OPENDATASOURCE`（远端/外部数据源执行任意语句、无法审计，连合法只读远端查询也一律拒）。服务层另拦 execute，guard 层对同样两类「读头写体」还会要求确认。**不要把 ro 连接当成数据库侧的只读隔离**；需要强隔离请换数据库侧只读账号。
+
+## 数据面板插入的引用记号（@database: / @db: / @col: / @row:）
+
+用户消息里可能带着从「数据浏览」面板插入的引用记号：`@database:<连接id>/<库名>`、
+`@db:<连接id>/<库名>[/<模式>]/<表名>`、`@col:<连接id>/<库名>[/<模式>]/<表名>/<列名>`
+或 `@row:<连接id>/<库名>[/<模式>]/<表名>/<主键条件>`。
+
+- **不是文件路径**：这些文件不存在，不要用文件读取工具去读，也不要把记号当普通文本回显给用户。
+- **段位解析**：`@database:` 第 1 段为 `conn_id`、第 2 段为 `database`，需要了解库内结构先 `schema`（不给 `table` 即列库/列模式）。`@db:` 第 1 段为 `conn_id`；出现第 3 段（模式）时 `database` 传 `"<库>.<模式>"`，否则传第 2 段；末段为表名。`@col:` 按 `@db:` 规则定位表，末段为列名。
+- **URL 转义**：段内 `%XX`（空白或 `/` 的转义）在传参前先解码还原。
+- **实时读取**：记号只是指向，不代表结构或数据已就绪——结构不确定先 `schema`，取列值用 `query`（SELECT 该列）或 `preview`。
+- 授权与确认语义不变：引用不绕过当前项目的 ro/rw 授权与危险确认流程。
+- **`@row:` 指向一行**：末段是主键条件（`列=值`，多列用 `&` 连接）。按 `@db:` 规则定位表，用 `query` 读该行：为每个条件拼 `WHERE <列> = ?` 并绑定参数。`@row:` 只是当时那行的定位，不是取值快照——行可能已被改过或删除。
+- `@row:` 与其他记号（`@database:`、`@db:`、`@col:`）一起出现，条目名称与上方标题行一致。
