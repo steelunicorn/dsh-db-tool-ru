@@ -342,14 +342,15 @@ describe('sqlserver URL / fields 解析（手法 B）', () => {
     await a.close();
   });
 
-  it('fields 模式：命名实例 host\\instance 原样进 server，端口省略不拦截（tedious 侧由 mssql 拆实例名并让 instanceName 赢）', async () => {
+  it('fields 模式：命名实例 host\\instance 在适配器里就拆成 server + instanceName，端口让位给实例名', async () => {
     const h = harness();
     const a = await createSqlserverAdapter(
       connByFields({ host: 'localhost\\SQLEXPRESS', user: 'u', password: 'p', database: 'd' }),
       { driver: h.driver },
     );
-    expect(h.configs[0]).toMatchObject({ server: 'localhost\\SQLEXPRESS', port: 1433 });
-    expect((h.configs[0]!.options as Record<string, unknown>).instanceName).toBe(undefined);
+    // 拆在这里而不是留给 mssql：URL 解析与字段解析走同一套规则，且 ?instanceName= 与地址里的实例名要能互相比对（重复即报错）
+    expect(h.configs[0]).toMatchObject({ server: 'localhost', port: 1433 });
+    expect((h.configs[0]!.options as Record<string, unknown>).instanceName).toBe('SQLEXPRESS');
     await a.close();
   });
 

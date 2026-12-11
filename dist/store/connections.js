@@ -163,7 +163,7 @@ function toMeta(rec, hasPassword = false) {
     if (hasPassword)
         meta.hasPassword = true;
     if (rec.fields) {
-        const { host, port, user, database, tlsMinVersion, encrypt, trustServerCertificate, serverName, caCert, serviceType, ociLibDir } = rec.fields;
+        const { host, port, user, database, tlsMinVersion, encrypt, trustServerCertificate, serverName, caCert, serviceType, ociLibDir, auth, domain } = rec.fields;
         if (typeof host === 'string')
             meta.host = host;
         // 端口回显：前端 v1.8.1 起原样发字符串端口（fail-closed 校验在适配器侧 validPort），
@@ -194,6 +194,13 @@ function toMeta(rec, hasPassword = false) {
             meta.serviceType = serviceType;
         if (typeof ociLibDir === 'string')
             meta.ociLibDir = ociLibDir;
+        // SQL Server 认证模式与 NTLM 域（编辑回填用；auth 仅 'sql'/'ntlm' 合法，未知值按默认 sql）
+        if (auth === 'ntlm')
+            meta.auth = 'ntlm';
+        else if (auth === 'sql')
+            meta.auth = 'sql';
+        if (typeof domain === 'string')
+            meta.domain = domain;
     }
     return meta;
 }

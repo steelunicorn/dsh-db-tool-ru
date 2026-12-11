@@ -204,6 +204,12 @@ Both are contracts of the official right sidebar and are easily mistaken for plu
 
 **Plaintext is the cost of that policy**: SQL Server's `auto` / `encrypt=false` and Dameng's `loginEncrypt=false` all send credentials and results in the clear. Fine on a trusted internal network; for public or untrusted networks, demand encryption explicitly and deal with the certificate or algorithm issues it brings.
 
+### SQL Server: NTLM and named instances
+
+**Signing in with a domain account** uses NTLM with an explicit login and password: `auth=ntlm` in the URL (or the "Authentication" selector in the connection form) plus a login written as `LOGX\user` or `user@logx.work`. The domain is derived from the login (`logx.work` → `LOGX`) and a separate `domain` value overrides it. Integrated Windows authentication (the current Windows account, SSPI) is not supported — the password is required. The NTLM handshake runs over the same TLS, so `encrypt` / `trustServerCertificate` behave exactly as they do for a SQL login.
+
+**A named instance goes into the address**, not the port: `srv-mssql-dev\SQL2019` (`srv-mssql-dev%5CSQL2019` in a URL). The port is then omitted: SQL Server Browser resolves the instance's real TCP port (e.g. `54974`) over UDP 1434, and that port can change, so the connection keeps only the instance name.
+
 ---
 
 ## Installation

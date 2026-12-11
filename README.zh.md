@@ -204,6 +204,12 @@ Navicat 风格的右侧栏多标签编辑器（CodeMirror 6）：
 
 **明文是这条策略的代价**：SQL Server 的 `auto` / `encrypt=false` 与达梦的 `loginEncrypt=false` 都会以明文传输账号密码与查询结果。可信内网无妨；跨公网或不可信网段请显式要求加密，并解决随之而来的证书或算法问题。
 
+### SQL Server：NTLM 与命名实例
+
+**用域账号登录**走 NTLM + 显式账号密码：URL 里的 `auth=ntlm`（或连接表单里的「认证方式」），登录名写成 `LOGX\user` 或 `user@logx.work`。域由登录名推导（`logx.work` → `LOGX`），单独的 `domain` 可覆盖。**不支持** Windows 集成认证（当前 Windows 账号、SSPI）——密码必填。NTLM 握手走同一层 TLS，因此 `encrypt` / `trustServerCertificate` 与 SQL 登录完全一致。
+
+**命名实例写在地址里**，而不是端口：`srv-mssql-dev\SQL2019`（URL 里写 `srv-mssql-dev%5CSQL2019`）。此时不填端口：实例的真实 TCP 端口（如 `54974`）由 SQL Server Browser 通过 UDP 1434 解析，且端口会变——连接里只留实例名。
+
 ---
 
 ## 安装

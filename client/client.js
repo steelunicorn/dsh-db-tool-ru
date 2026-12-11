@@ -123,6 +123,11 @@ window.__ModuleLoader__.load({
 			lblUser: "用户名",
 			lblPassword: "密码",
 			lblService: "服务名/SID",
+			lblAuth: "认证方式",
+			authSql: "SQL 登录",
+			authNtlm: "NTLM",
+			lblDomain: "域",
+			domainPh: "从 DOMAIN\\user 推导，可覆盖",
 			fieldsService: "服务名",
 			fieldsSid: "SID",
 			fieldsServiceType: "连接标识类型（服务名/SID）",
@@ -466,6 +471,11 @@ window.__ModuleLoader__.load({
 			lblUser: "User",
 			lblPassword: "Password",
 			lblService: "Service / SID",
+			lblAuth: "Authentication",
+			authSql: "SQL login",
+			authNtlm: "NTLM",
+			lblDomain: "Domain",
+			domainPh: "derived from DOMAIN\\user, optional override",
 			fieldsService: "Service Name",
 			fieldsSid: "SID",
 			fieldsServiceType: "Connect identifier type (service name/SID)",
@@ -802,6 +812,11 @@ window.__ModuleLoader__.load({
 			lblUser: "Пользователь",
 			lblPassword: "Пароль",
 			lblService: "Сервис / SID",
+			lblAuth: "Аутентификация",
+			authSql: "SQL-логин",
+			authNtlm: "NTLM",
+			lblDomain: "Домен",
+			domainPh: "из DOMAIN\\user, можно уточнить",
 			fieldsService: "Сервисное имя",
 			fieldsSid: "SID",
 			fieldsServiceType: "Тип идентификатора подключения (сервисное имя / SID)",
@@ -1819,7 +1834,7 @@ window.__ModuleLoader__.load({
 		// encrypt 默认 'auto'：对齐 Navicat 的「自动」策略（适配器按服务端能力协商），
 		// 而不是把「强制加密」当默认，避免老实例连不上时用户被迫先找开关。
 		// oracle.serviceType 默认 'service'（服务名）；'sid' 时服务端拼完整 TNS 描述符。
-		const EMPTY_FORM = { id: "", kind: "mysql", name: "", mode: "url", url: "", urlUser: "", urlPassword: "", host: "", port: "", user: "", password: "", database: "", serviceType: "service", ociLibDir: "", tlsMinVersion: "", encrypt: "auto", trustServerCertificate: false, serverName: "", caCert: "", ssl: false };
+		const EMPTY_FORM = { id: "", kind: "mysql", name: "", mode: "url", url: "", urlUser: "", urlPassword: "", host: "", port: "", user: "", password: "", database: "", serviceType: "service", ociLibDir: "", tlsMinVersion: "", encrypt: "auto", trustServerCertificate: false, serverName: "", caCert: "", ssl: false, auth: "sql", domain: "" };
 
 		/** 是否有任一高级选项字段被存过（编辑时据此默认展开高级区，避免用户看不到自己存过的配置）：
 		 *  sqlserver 的 TLS 族 + oracle 的 OCI 库目录族 */
@@ -2380,6 +2395,9 @@ window.__ModuleLoader__.load({
 				serverName: c.serverName || "",
 				caCert: c.caCert || "",
 				ssl: !!c.ssl,
+				// sqlserver 认证：只有 'ntlm' 与非空域才回填，其余按默认 SQL 登录
+				auth: c.auth === "ntlm" ? "ntlm" : "sql",
+				domain: c.domain || "",
 			};
 		}
 
@@ -2481,6 +2499,13 @@ window.__ModuleLoader__.load({
 					// 空值一律不注入 —— 留空语义是「沿用适配器默认」（encrypt=true / 信任证书=false /
 					// 不改 TLS 下限），发空字符串反而会触发服务端「取值非法」的 fail-closed 校验。
 					if (form.kind === "sqlserver") {
+						// 认证方式：默认 SQL 登录不发键（服务端缺省即 sql）；NTLM 才发 auth 与域，
+						// 域留空由服务端从 DOMAIN\user / user@domain 推导
+						if (form.auth === "ntlm") {
+							body.fields.auth = "ntlm";
+							const dm = (form.domain || "").trim();
+							if (dm) body.fields.domain = dm;
+						}
 						if (form.tlsMinVersion) body.fields.tlsMinVersion = form.tlsMinVersion;
 						// encrypt 四态：'auto' / true / false / 'strict'。这是证书族与协议族错误的正确出口，
 						// 也是「服务器强制加密」与「TDS 8.0 严格加密」两条路径的开关。
@@ -2581,6 +2606,17 @@ window.__ModuleLoader__.load({
 									// sqlserver：官方模型 port 可选（默认 1433）且与命名实例互斥——host 直接填 主机\实例名，端口留空
 									dbField(t("lblHost"), React.createElement("input", { placeholder: form.kind === "sqlserver" ? t("fieldsHostInstance") : "", "aria-label": t("fieldsHost") + t("requiredMark"), "aria-required": "true", ref: firstInputRef, value: form.host, onChange: (e) => patch({ host: e.target.value }) })),
 									dbField(t("lblPort"), React.createElement("input", { style: { flex: "0 0 auto", width: 64 }, "aria-label": t("fieldsPort"), value: form.port, onChange: (e) => patch({ port: e.target.value }) }), { field: { flex: "0 0 auto", minWidth: 0 }, label: { flex: "0 0 auto" } })),
+								// sqlserver：认证方式与 NTLM 域。域默认从 user 的 DOMAIN\user / user@domain 推导，
+								// 这里只留「覆盖」入口；选 SQL 登录时不显示域，避免把无关字段塞进表单。
+								form.kind === "sqlserver"
+									? dbField(t("lblAuth"), React.createElement("div", { style: { display: "flex", gap: 6, flex: "1 1 0", minWidth: 0 } },
+											React.createElement("select", { style: { flex: "0 0 auto", width: 96 }, "aria-label": t("lblAuth"), value: form.auth, onChange: (e) => patch({ auth: e.target.value }) },
+												React.createElement("option", { value: "sql" }, t("authSql")),
+												React.createElement("option", { value: "ntlm" }, t("authNtlm"))),
+											form.auth === "ntlm"
+												? React.createElement("input", { style: { flex: "1 1 0", minWidth: 0 }, placeholder: t("domainPh"), "aria-label": t("lblDomain"), value: form.domain, onChange: (e) => patch({ domain: e.target.value }) })
+												: null))
+									: null,
 								// oracle：第三行是「服务名 / SID」二选一（对齐 Navicat 的连接标识下拉），
 								// 选择框与输入框同属一个带标签的字段；其余库维持通用「数据库名」
 								form.kind === "oracle"

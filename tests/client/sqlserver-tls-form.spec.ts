@@ -396,3 +396,66 @@ describe('4 版本号胶囊接线', () => {
     expect(src).toContain('pluginVersion: "Plugin version"');
   });
 });
+
+/* ---------------- NTLM：认证方式与域 ---------------- */
+
+describe('5 NTLM 认证：表单控件、提交与回填', () => {
+	it('sqlserver 分字段表单有「认证方式」下拉：sql / ntlm 两项，默认 sql', () => {
+		const tree = renderForm();
+		const sel = byLabel(tree, probe.t('lblAuth'));
+		expect(sel, '缺认证方式下拉').toBeDefined();
+		expect(sel!.type).toBe('select');
+		const values = collect(sel!).filter((n) => n.type === 'option').map((n) => n.props.value);
+		expect(values).toEqual(['sql', 'ntlm']);
+		expect(sel!.props.value).toBe('sql');
+	});
+
+	it('SQL 登录时域输入框不渲染；切到 NTLM 才出现', () => {
+		expect(byLabel(renderForm(), probe.t('lblDomain')), 'SQL 登录不应显示域').toBeUndefined();
+		const ntlm = renderForm({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', auth: 'ntlm' });
+		const domain = byLabel(ntlm, probe.t('lblDomain'));
+		expect(domain, 'NTLM 缺域输入框').toBeDefined();
+		expect(domain!.props.value).toBe('');
+	});
+
+	it('非 sqlserver 库不渲染认证方式（避免把 SQL Server 的选项塞给别的驱动）', () => {
+		const tree = renderForm({ ...T.EMPTY_FORM, kind: 'mysql', mode: 'fields', host: 'h', user: 'u' });
+		expect(byLabel(tree, probe.t('lblAuth'))).toBeUndefined();
+	});
+
+	async function submittedOf(initial: any): Promise<any> {
+		reactStub.reset();
+		fetchCalls.length = 0;
+		const tree = reactStub.render(T.ConnForm, { initial, busy: false, onSubmit: () => {}, onCancel: () => {} });
+		const testBtn = collect(tree).find((n) => n.type === 'button' && flatText(n) === probe.t('test'));
+		if (!testBtn) throw new Error('未找到「测试」按钮');
+		await testBtn.props.onClick();
+		const call = fetchCalls.find((c) => String(c.url).includes('test-draft'));
+		if (!call) throw new Error('未发出 test-draft 请求');
+		return call.body;
+	}
+
+	it('NTLM + 域 → 提交 auth=ntlm 与 domain；域留空则不发 domain（服务端从登录名推导）', async () => {
+		const withDomain = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'LOGX\\u', password: 'p', auth: 'ntlm', domain: 'LOGX' });
+		expect(withDomain.fields.auth).toBe('ntlm');
+		expect(withDomain.fields.domain).toBe('LOGX');
+		const noDomain = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'LOGX\\u', password: 'p', auth: 'ntlm' });
+		expect(noDomain.fields.auth).toBe('ntlm');
+		expect('domain' in noDomain.fields).toBe(false);
+	});
+
+	it('SQL 登录不提交 auth/domain（服务端缺省即 sql，少发键避免旧配置漂移）', async () => {
+		const body = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'sa', password: 'p', auth: 'sql', domain: 'LOGX' });
+		expect('auth' in body.fields).toBe(false);
+		expect('domain' in body.fields).toBe(false);
+	});
+
+	it('buildEditForm 回填：auth 只认 ntlm，其余一律 sql；域原样还原', () => {
+		const ntlm = T.buildEditForm({ id: 'a', kind: 'sqlserver', auth: 'ntlm', domain: 'LOGX' });
+		expect(ntlm.auth).toBe('ntlm');
+		expect(ntlm.domain).toBe('LOGX');
+		expect(T.buildEditForm({ id: 'a', kind: 'sqlserver' }).auth).toBe('sql');
+		expect(T.buildEditForm({ id: 'a', kind: 'sqlserver' }).domain).toBe('');
+		expect(T.buildEditForm({ id: 'a', kind: 'sqlserver', auth: 'bogus' }).auth).toBe('sql');
+	});
+});
