@@ -2610,7 +2610,7 @@ window.__ModuleLoader__.load({
 								// 这里只留「覆盖」入口；选 SQL 登录时不显示域，避免把无关字段塞进表单。
 								form.kind === "sqlserver"
 									? dbField(t("lblAuth"), React.createElement("div", { style: { display: "flex", gap: 6, flex: "1 1 0", minWidth: 0 } },
-											React.createElement("select", { style: { flex: "0 0 auto", width: 96 }, "aria-label": t("lblAuth"), value: form.auth, onChange: (e) => patch({ auth: e.target.value }) },
+											React.createElement("select", { style: { flex: "0 0 auto", width: 128 }, "aria-label": t("lblAuth"), value: form.auth, onChange: (e) => patch({ auth: e.target.value }) },
 												React.createElement("option", { value: "sql" }, t("authSql")),
 												React.createElement("option", { value: "ntlm" }, t("authNtlm"))),
 											form.auth === "ntlm"
