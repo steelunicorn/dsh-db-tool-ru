@@ -157,15 +157,15 @@ describe('GrantStore', () => {
 
   describe('database allowlist (per-grant narrowing)', () => {
     it('grantsFor returns a trimmed, case-insensitively deduplicated list', () => {
-      store.grants.grant(p1, 'conn-a', 'ro', [' sales ', 'SALES', 'hr', '']);
+      store.grants.grant(p1, 'conn-a', 'ro', { databases: [' sales ', 'SALES', 'hr', ''] });
       expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'ro', databases: ['sales', 'hr'] }]);
     });
 
     it('omitting databases keeps the stored list; an empty array forbids every database', () => {
-      store.grants.grant(p1, 'conn-a', 'rw', ['sales']);
+      store.grants.grant(p1, 'conn-a', 'rw', { databases: ['sales'] });
       store.grants.grant(p1, 'conn-a', 'rw'); // undefined = keep
       expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', databases: ['sales'] });
-      store.grants.grant(p1, 'conn-a', 'rw', []); // [] = 一个库都不允许
+      store.grants.grant(p1, 'conn-a', 'rw', { databases: [] }); // [] = 一个库都不允许
       expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', databases: [] });
       expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'rw', databases: [] }]);
     });
@@ -207,7 +207,7 @@ describe('GrantStore', () => {
     });
 
     it('persists the allowlist and reloads it; removing the connection clears it', () => {
-      store.grants.grant(p1, 'conn-a', 'ro', ['sales', 'hr']);
+      store.grants.grant(p1, 'conn-a', 'ro', { databases: ['sales', 'hr'] });
       const file = path.join(home, 'db-tool', 'grants.json');
       const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')) as {
         grants: Record<string, { connId: string; databases?: string[] }[]>;
@@ -217,6 +217,63 @@ describe('GrantStore', () => {
       expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'ro', databases: ['sales', 'hr'] });
       store.grants.removeConn('conn-a');
       expect(store.grants.resolve(p1, 'conn-a')).toBeUndefined();
+    });
+  });
+
+  describe('data scope (dataScope)', () => {
+    it('persists a scoped config and echoes it from grantsFor/resolve', () => {
+      const scope = { level: 'scoped' as const, databases: ['db1'], tables: { db1: ['users'] } };
+      store.grants.grant(p1, 'conn-a', 'ro', { dataScope: scope });
+      const normalized = { level: 'scoped', databases: ['db1'], tables: { db1: [{ name: 'users' }] } };
+      expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'ro', dataScope: normalized }]);
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'ro', dataScope: normalized });
+      const raw = JSON.parse(fs.readFileSync(path.join(home, 'db-tool', 'grants.json'), 'utf8')) as {
+        grants: Record<string, { dataScope?: unknown }[]>;
+      };
+      expect(raw.grants[p1]?.[0]?.dataScope).toEqual(normalized);
+    });
+
+    it('keeps a scoped config when only the mode changes, and clears it on level all', () => {
+      const scope = { level: 'scoped' as const, databases: ['db1'] };
+      store.grants.grant(p1, 'conn-a', 'ro', { dataScope: scope });
+      store.grants.grant(p1, 'conn-a', 'rw'); // dataScope omitted = keep
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', dataScope: scope });
+      store.grants.grant(p1, 'conn-a', 'rw', { dataScope: { level: 'all' } }); // explicit all = clear
+      expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'rw' }]);
+    });
+
+    it('rejects invalid shapes instead of silently fixing them', () => {
+      expect(() => store.grants.grant(p1, 'conn-a', 'ro', { dataScope: { level: 'x' } })).toThrow(/level/);
+      expect(() => store.grants.grant(p1, 'conn-a', 'ro', { dataScope: { level: 'scoped', databases: [42] } })).toThrow(/数组/);
+    });
+
+    it('rejects db.schema keys on connections without a schema level', () => {
+      expect(() =>
+        store.grants.grant(p1, 'conn-a', 'ro', {
+          dataScope: { level: 'scoped', databases: ['db1'], schemaModes: { 'db1.public': 'full' } },
+          schemaCapable: false,
+        }),
+      ).toThrow(/schema/);
+      expect(() =>
+        store.grants.grant(p1, 'conn-a', 'ro', {
+          dataScope: { level: 'scoped', databases: ['db1'], schemaModes: { 'db1.public': 'full' } },
+          schemaCapable: true,
+        }),
+      ).not.toThrow();
+    });
+
+    it('treats a legacy file without dataScope as full data and adds the field on write', () => {
+      const file = path.join(home, 'db-tool', 'grants.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ grants: { [p1]: [{ connId: 'conn-a', mode: 'ro', grantedAt: '2026-01-01T00:00:00.000Z' }] } }),
+        'utf8',
+      );
+      store = new DbToolStore(home);
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'ro' });
+      store.grants.grant(p1, 'conn-a', 'ro', { dataScope: { level: 'scoped', databases: ['db1'] } });
+      expect(store.grants.resolve(p1, 'conn-a')?.dataScope).toMatchObject({ level: 'scoped' });
     });
   });
 });

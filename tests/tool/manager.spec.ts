@@ -283,7 +283,7 @@ describe('DbToolService: 数据库级授权白名单', () => {
     const fx = await makeFixture('rw');
     try {
       // 入口归一化项目键；undefined 表示保持既有清单，数组表示覆盖
-      fx.store.grants.grant(fx.projectA, CONN_ID, 'rw', ['app']);
+      fx.store.grants.grant(fx.projectA, CONN_ID, 'rw', { databases: ['app'] });
       expect(fx.service.grantsFor(fx.projectA)).toEqual([{ connId: CONN_ID, mode: 'rw', databases: ['app'] }]);
 
       const allowed = await fx.service.query(fx.projectA, CONN_ID, 'SELECT 1', undefined, undefined, 'app');
@@ -294,7 +294,7 @@ describe('DbToolService: 数据库级授权白名单', () => {
       ).rejects.toMatchObject({ code: 'DATABASE_NOT_GRANTED' });
 
       // 空数组 = 显式关闭该连接的所有库；省略参数才是保持既有清单
-      fx.store.grants.grant(fx.projectA, CONN_ID, 'rw', []);
+      fx.store.grants.grant(fx.projectA, CONN_ID, 'rw', { databases: [] });
       expect(fx.service.grantsFor(fx.projectA)).toEqual([{ connId: CONN_ID, mode: 'rw', databases: [] }]);
       await expect(
         fx.service.query(fx.projectA, CONN_ID, 'SELECT 1', undefined, undefined, 'test'),
@@ -327,7 +327,7 @@ describe('DbToolService: 数据库级授权白名单', () => {
         name: 'with-default-db',
         fields: { host: '127.0.0.1', port: 3306, user: 'root', password: 's3cret', database: 'app' },
       });
-      fx.store.grants.grant(fx.projectA, 'c2', 'rw', ['test']);
+      fx.store.grants.grant(fx.projectA, 'c2', 'rw', { databases: ['test'] });
 
       await expect(fx.service.databases(fx.projectA, 'c2')).resolves.toEqual(['test']);
       await expect(fx.service.grantDatabases(fx.projectA, 'c2')).resolves.toEqual(['app', 'test']);
@@ -355,7 +355,7 @@ describe('DbToolService: 数据库级授权白名单', () => {
       countRows: async () => 1,
     });
     try {
-      fx.store.grants.grant(fx.projectA, CONN_ID, 'rw', ['app']);
+      fx.store.grants.grant(fx.projectA, CONN_ID, 'rw', { databases: ['app'] });
       // 白名单内的库照常搜索
       await expect(
         fx.service.previewSearch(fx.projectA, CONN_ID, 'users', 'alice', 10, 'app', 0),

@@ -383,6 +383,39 @@ describe('连接管理与授权路由', () => {
     });
   });
 
+  it('PUT /api/grants 持久化 dataScope：非法配置 400，合法配置回显并可清除', async () => {
+    const { fx } = await ensureStarted();
+    const scope = { level: 'scoped', databases: ['app'], tables: { app: [{ name: 'orders', mode: 'full' }] } };
+    const put = await fetch(`${(await ensureStarted()).base}/api/grants`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath: fx.projectA, connId: CONN_ID, mode: 'rw', databases: ['app'], dataScope: scope }),
+    });
+    expect(((await put.json()) as any).ok).toBe(true);
+    expect((await get(`/api/grants?project=${encodeURIComponent(fx.projectA)}`)).json.data).toMatchObject([
+      { connId: CONN_ID, mode: 'rw', databases: ['app'], dataScope: { level: 'scoped' } },
+    ]);
+
+    const bad = await fetch(`${(await ensureStarted()).base}/api/grants`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath: fx.projectA, connId: CONN_ID, mode: 'rw', dataScope: { level: 'nope' } }),
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()) as any).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+
+    // 显式 all = 清锁；不带 dataScope = 保持既有
+    const clear = await fetch(`${(await ensureStarted()).base}/api/grants`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath: fx.projectA, connId: CONN_ID, mode: 'rw', dataScope: { level: 'all' } }),
+    });
+    expect(((await clear.json()) as any).ok).toBe(true);
+    expect((await get(`/api/grants?project=${encodeURIComponent(fx.projectA)}`)).json.data).toMatchObject([
+      { connId: CONN_ID, mode: 'rw' },
+    ]);
+  });
+
   it('PUT /api/grants 新建授权默认没有任何库（访问权只能来自显式勾选）', async () => {
     const { fx } = await ensureStarted();
     const del = await fetch(`${(await ensureStarted()).base}/api/grants`, {

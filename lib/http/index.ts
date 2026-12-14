@@ -272,7 +272,13 @@ async function route(
       if (databases === undefined && !service.grantsFor(projectPath).some((g) => g.connId === connId)) {
         databases = [];
       }
-      service.grant(projectPath, connId, mode, databases);
+      // dataScope 缺省 = 保持既有数据锁不变；对象 = 覆盖；"all"/null = 清锁（全部数据）
+      const dataScope = b['dataScope'];
+      try {
+        service.grant(projectPath, connId, mode, databases, dataScope);
+      } catch (err) {
+        return send(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err), code: 'INVALID_ARGUMENT' });
+      }
       return sendOk(res, { granted: true });
     }
     if (req.method === 'DELETE') {

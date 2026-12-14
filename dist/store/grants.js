@@ -5,6 +5,7 @@
 import * as path from 'node:path';
 import { normalizeProjectKey } from './normalize.js';
 import { readJson, writeJsonAtomic } from './io.js';
+import { normalizeDataScope } from './data-scope.js';
 /**
  * 库白名单归一：去首尾空白、丢弃空项、大小写不敏感去重。
  * 非数组（字段缺省）返回 undefined = 不限制；空数组原样返回 = 一个库都不允许。
@@ -55,6 +56,10 @@ function mergeGrantLists(a, b) {
         const databases = mergeDatabases(prev.databases, g.databases);
         if (databases)
             merged.databases = databases;
+        // 数据锁：scoped 一方胜出（合并场景是路径归一化撞键，scoped 配置更具体）
+        const scope = prev.dataScope?.level === 'scoped' ? prev.dataScope : g.dataScope;
+        if (scope !== undefined)
+            merged.dataScope = scope;
         map.set(g.connId, merged);
     }
     return [...map.values()];
@@ -88,27 +93,38 @@ export class GrantStore {
         // 0600 对齐 dsh-ssh-tunnel：授权关系本身也是敏感面（泄露项目↔库映射）
         writeJsonAtomic(this.file, data, 0o600);
     }
-    /** 某项目的全部授权（含可选库白名单，不含 grantedAt，展示层无需时间戳） */
+    /** 某项目的全部授权（含库白名单与数据锁，不含 grantedAt，展示层无需时间戳） */
     grantsFor(projectKey) {
         const key = normalizeProjectKey(projectKey);
-        return (this.load().grants[key] ?? []).map(({ connId, mode, databases }) => {
+        return (this.load().grants[key] ?? []).map(({ connId, mode, databases, dataScope }) => {
             const out = { connId, mode };
             const normalized = normalizeDatabases(databases);
             if (normalized)
                 out.databases = normalized;
+            if (dataScope !== undefined)
+                out.dataScope = dataScope;
             return out;
         });
     }
     /**
      * 授权或改授权（同连接重复授权视为更新模式）。键在入口归一化，调用方传原始路径亦可。
      * databases 为 undefined 表示「保持既有库白名单不变」；数组表示覆盖（空数组 = 禁止全部库）。
+     * dataScope 为 undefined 表示「保持既有数据锁不变」；'all' 与缺省形态落盘为无字段。
+     * schemaCapable：连接是否具备独立 schema 层（pg/gaussdb/sqlserver），透传给归一校验。
      */
-    grant(projectKey, connId, mode, databases) {
+    grant(projectKey, connId, mode, options) {
         const key = normalizeProjectKey(projectKey);
         const data = this.load();
         const list = data.grants[key] ?? [];
         const existing = list.find((g) => g.connId === connId);
+        const databases = options?.databases;
+        const dataScope = options?.dataScope;
         const normalized = databases === undefined ? undefined : normalizeDatabases(databases);
+        let scope = existing?.dataScope;
+        if (dataScope !== undefined) {
+            const parsed = normalizeDataScope(dataScope, options?.schemaCapable);
+            scope = parsed.level === 'scoped' ? parsed : undefined;
+        }
         if (existing) {
             existing.mode = mode;
             existing.grantedAt = new Date().toISOString();
@@ -118,11 +134,17 @@ export class GrantStore {
                 else
                     delete existing.databases;
             }
+            if (scope !== undefined)
+                existing.dataScope = scope;
+            else
+                delete existing.dataScope;
         }
         else {
             const entry = { connId, mode, grantedAt: new Date().toISOString() };
             if (normalized)
                 entry.databases = normalized;
+            if (scope !== undefined)
+                entry.dataScope = scope;
             list.push(entry);
         }
         data.grants[key] = list;
@@ -145,8 +167,8 @@ export class GrantStore {
         this.save(data);
     }
     /**
-     * 解析某项目对某连接的授权：模式 + 库白名单；未授权返回 undefined。
-     * 同连接存在多条（历史迁移残留）时 rw 覆盖 ro，库白名单取首条非空。
+     * 解析某项目对某连接的授权：模式 + 库白名单 + 数据锁；未授权返回 undefined。
+     * 同连接存在多条（历史迁移残留）时 rw 覆盖 ro，库白名单取首条非空，数据锁 scoped 胜出。
      */
     resolve(projectKey, connId) {
         const key = normalizeProjectKey(projectKey);
@@ -155,14 +177,20 @@ export class GrantStore {
             return undefined;
         const mode = entries.some((g) => g.mode === 'rw') ? 'rw' : 'ro';
         let databases;
+        let dataScope;
         for (const e of entries) {
-            databases = normalizeDatabases(e.databases);
-            if (databases)
+            if (!databases)
+                databases = normalizeDatabases(e.databases);
+            if (e.dataScope?.level === 'scoped')
+                dataScope = e.dataScope;
+            if (databases && dataScope)
                 break;
         }
         const out = { mode };
         if (databases)
             out.databases = databases;
+        if (dataScope !== undefined)
+            out.dataScope = dataScope;
         return out;
     }
     /** 检查授权模式；未授权返回 undefined（ro < rw，rw 覆盖 ro）。键在入口归一化 */

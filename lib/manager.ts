@@ -486,23 +486,28 @@ export class DbToolService {
     return normalizeProjectKey(projectPath);
   }
 
-  grantsFor(projectPath: string): { connId: string; mode: 'ro' | 'rw'; databases?: string[] }[] {
+  grantsFor(projectPath: string): { connId: string; mode: 'ro' | 'rw'; databases?: string[]; dataScope?: import('./store/data-scope.js').DataScope }[] {
     return this.store.grants.grantsFor(normalizeProjectKey(projectPath));
   }
 
   /**
    * 授权/改授权。databases 为 undefined 表示保持既有库白名单不变，
    * 数组表示覆盖（空数组 = 解除库限制 → 全部库）。
+   * dataScope 为 undefined 表示保持既有数据锁不变；null/'all' 形态清锁（全部数据）。
+   * 数据锁归一失败直接抛错，由 HTTP 层转 400。
    */
-  grant(projectPath: string, connId: string, mode: 'ro' | 'rw', databases?: string[]): void {
+  grant(projectPath: string, connId: string, mode: 'ro' | 'rw', databases?: string[], dataScope?: unknown): void {
     const key = normalizeProjectKey(projectPath);
-    this.store.grants.grant(key, connId, mode, databases);
+    const kind = this.store.connections.get(connId)?.kind;
+    const schemaCapable = kind === 'postgresql' || kind === 'gaussdb' || kind === 'sqlserver';
+    this.store.grants.grant(key, connId, mode, { databases, dataScope, schemaCapable });
     // 授权模式变更（含 rw→ro 降级）必须作废旧会话适配器，否则降级不生效；
     // 控制台事务会话的粘性适配器不在缓存里，单独回收（回滚未提交事务并 close）
     void this.dropAdapters(connId);
     void this.dropConsoleSessions(connId);
     const dbPart = databases && databases.length > 0 ? ` dbs=${databases.join(',')}` : '';
-    this.audit(key, connId, 'grant', `${connId} -> ${mode}${dbPart}`, 'none', false, true);
+    const scopePart = dataScope === undefined ? '' : ' scope=changed';
+    this.audit(key, connId, 'grant', `${connId} -> ${mode}${dbPart}${scopePart}`, 'none', false, true);
   }
 
   revokeGrant(projectPath: string, connId: string): void {
