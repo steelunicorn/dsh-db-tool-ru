@@ -1826,6 +1826,7 @@ window.__ModuleLoader__.load({
 				".dbt-scope-filter .dbt-in{flex:1 1 140px;min-width:0}",
 				".dbt-scope-db .dbt-in-sm,.dbt-scope-tb .dbt-in-sm{flex:0 0 auto;width:auto;min-width:72px}",
 				".dbt-scope-db .dbt-scope-tfilter{flex:1 1 120px;min-width:0;width:auto}",
+				".dbt-scope-tb .dbt-scope-rule-sel{flex:0 0 96px;width:96px;max-width:96px;min-width:0;padding:2px 4px}",
 				".dbt-scope-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 				".dbt-btn-sm{padding:2px 8px;font-size:var(--dbt-caption)}",
 				".dbt-seg-sm button{height:22px;padding:0 8px;font-size:var(--dbt-caption)}",
@@ -3373,7 +3374,7 @@ window.__ModuleLoader__.load({
 				if (on && tMode === "partial") {
 					kids.push(React.createElement("select", {
 						key: "rule",
-						className: "dbt-in dbt-in-sm",
+						className: "dbt-in dbt-in-sm dbt-scope-rule-sel",
 						"aria-label": t("scopeRule", { table: tb.name }),
 						value: rule,
 						disabled: busy,
@@ -6398,7 +6399,7 @@ window.__ModuleLoader__.load({
 
 		function apply(ctx) {
 			// 诊断锚点：把加载版本和未捕获错误留在 window 上，便于没有 DevTools 时排查
-			window.__dbt_diag = { version: "3.1.8", loadedAt: Date.now() };
+			window.__dbt_diag = { version: "3.1.9", loadedAt: Date.now() };
 			window.__dbt_err = window.__dbt_err || null;
 			if (!window.__dbt_errHooked && typeof window.addEventListener === "function") {
 				window.__dbt_errHooked = 1;

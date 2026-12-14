@@ -121,6 +121,8 @@ describe('grant scope editor', () => {
 		expect(row).toContain('t("scopeRuleNone")');
 		expect(row).toContain('t("scopeRuleSample")');
 		expect(row).not.toContain('React.createElement("select", {\n\t\t\t\t\t\tkey: "mode"');
+		expect(row).toContain('dbt-scope-rule-sel');
+		expect(src).toContain('.dbt-scope-tb .dbt-scope-rule-sel{flex:0 0 96px;width:96px;max-width:96px;min-width:0;padding:2px 4px}');
 	});
 
 	it('ключи scope* есть во всех трёх словарях', () => {
