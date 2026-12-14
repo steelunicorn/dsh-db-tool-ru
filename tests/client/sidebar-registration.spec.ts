@@ -201,8 +201,12 @@ describe('官方右侧栏注册契约', () => {
 			useSessions: (sel: any) => sel({ byId: { s1: { cwd: 'D:/demo' } } }),
 		});
 		expect(el).toBeTruthy();
-		expect(el.props.visible).toBe(true);
-		expect(el.props.scope).toEqual({ sessionId: 's1', cwd: 'D:/demo' });
+		// 正文外面套了一层就近错误边界（宿主 SlotErrorBoundary 会把抛错席位永久除名），
+		// 断言要穿透边界取 DbToolRoot 的元素
+		const kids = el.children;
+		const inner = Array.isArray(kids) && kids.length ? kids[0] : el;
+		expect(inner.props.visible).toBe(true);
+		expect(inner.props.scope).toEqual({ sessionId: 's1', cwd: 'D:/demo' });
 	});
 
 	it('注册全部随 ctx.effect disposer 撤销', () => {

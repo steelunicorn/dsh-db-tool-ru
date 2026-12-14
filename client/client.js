@@ -370,6 +370,8 @@ window.__ModuleLoader__.load({
 			scopeSave: "保存范围",
 			scopeCancel: "取消",
 			scopeLoading: "加载中…",
+			scopeNoTables: "这条连接没有返回任何表",
+			scopeNoSchemas: "这条连接没有返回任何模式",
 			grantDbToggle: "库范围",
 			grantDbSelectAll: "全选",
 			grantDbClearAll: "全不选",
@@ -730,6 +732,8 @@ window.__ModuleLoader__.load({
 			scopeSave: "Save range",
 			scopeCancel: "Cancel",
 			scopeLoading: "Loading…",
+			scopeNoTables: "This connection returned no tables",
+			scopeNoSchemas: "This connection returned no schemas",
 			grantDbToggle: "Database scope",
 			grantDbSelectAll: "Select all",
 			grantDbClearAll: "Clear all",
@@ -1086,6 +1090,8 @@ window.__ModuleLoader__.load({
 			scopeSave: "Сохранить диапазон",
 			scopeCancel: "Отмена",
 			scopeLoading: "Загрузка…",
+			scopeNoTables: "Эта база не вернула ни одной таблицы",
+			scopeNoSchemas: "Эта база не вернула ни одной схемы",
 			grantDbToggle: "Список баз",
 			grantDbSelectAll: "Выбрать все",
 			grantDbClearAll: "Снять все",
@@ -1800,6 +1806,9 @@ window.__ModuleLoader__.load({
 				".dbt-scope-db{align-items:center;gap:6px;flex-wrap:wrap}",
 				".dbt-scope-db .dbt-mono{overflow:hidden;text-overflow:ellipsis}",
 				".dbt-scope-tbls{display:flex;flex-direction:column;gap:4px;padding:4px 0 4px 16px}",
+				".dbt-scope-schema{display:flex;flex-direction:column;gap:4px}",
+				".dbt-scope-schemahead{display:flex;align-items:center;gap:6px;padding:2px 0;background:none;border:0;color:var(--dbt-text);font:inherit;font-size:var(--dbt-caption);cursor:pointer;text-align:left}",
+				".dbt-scope-schema-tbls{display:flex;flex-direction:column;gap:4px;padding:2px 0 4px 16px}",
 				".dbt-scope-tb{align-items:center;gap:6px;flex-wrap:wrap}",
 				".dbt-scope-rule{display:inline-flex;gap:4px;align-items:center}",
 				".dbt-in-sm{flex:0 1 auto;min-width:72px;font-size:var(--dbt-caption);height:auto;padding:2px 6px}",
@@ -1809,6 +1818,9 @@ window.__ModuleLoader__.load({
 				".dbt-scope-db .dbt-in-sm,.dbt-scope-tb .dbt-in-sm{flex:0 0 auto;width:auto;min-width:72px}",
 				".dbt-scope-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 				".dbt-btn-sm{padding:2px 8px;font-size:var(--dbt-caption)}",
+				".dbt-seg-sm button{height:22px;padding:0 8px;font-size:var(--dbt-caption)}",
+				".dbt-seg-dbmode{flex:0 0 auto;margin-left:auto;height:24px}",
+				".dbt-seg-dbmode button{min-width:0}",
 			].join("\n");
 			document.head.appendChild(styleEl);
 		}
@@ -3055,12 +3067,13 @@ window.__ModuleLoader__.load({
 			const [allDbs, setAllDbs] = React.useState(null);
 			const [dbs, setDbs] = React.useState(saved ? (saved.databases || []).map(String) : (legacyDbs || []));
 			const [dbModes, setDbModes] = React.useState(saved ? { ...(saved.databaseModes || {}) } : {});
-			const [tbls, setTbls] = React.useState(initScoped && saved.tables ? JSON.parse(JSON.stringify(saved.tables)) : {});
-			const [dateRules, setDateRules] = React.useState(initScoped ? (saved.dateRules || []).map((r) => ({ ...r })) : []);
-			const [sampleRules, setSampleRules] = React.useState(initScoped ? (saved.sampleRules || []).map((r) => ({ ...r })) : []);
+			const [tbls, setTbls] = React.useState(initScoped && saved && saved.tables ? JSON.parse(JSON.stringify(saved.tables)) : {});
+			const [dateRules, setDateRules] = React.useState(initScoped && saved ? (saved.dateRules || []).map((r) => ({ ...r })) : []);
+			const [sampleRules, setSampleRules] = React.useState(initScoped && saved ? (saved.sampleRules || []).map((r) => ({ ...r })) : []);
 			const [tablesOf, setTablesOf] = React.useState({});
+			const [schemasOf, setSchemasOf] = React.useState({});
+			const [openSchemas, setOpenSchemas] = React.useState({});
 			const [colsOf, setColsOf] = React.useState({});
-			const [expanded, setExpanded] = React.useState({});
 			const [saving, setSaving] = React.useState(false);
 			const [err, setErr] = React.useState("");
 			const [q, setQ] = React.useState("");
@@ -3068,8 +3081,12 @@ window.__ModuleLoader__.load({
 
 			const nameOf = (e) => (typeof e === "string" ? e : (e && e.name) || "");
 			const modeOf = (e) => ((e && e.mode) === "full" ? "full" : "partial");
-			const entriesOf = (db) => (Array.isArray(tbls[db]) ? tbls[db] : []);
-			const entryOf = (db, table) => entriesOf(db).find((e) => nameOf(e) === table);
+			const kind = String((props.conn && props.conn.kind) || "").toLowerCase();
+			const hasSchemas = kind === "postgresql" || kind === "gaussdb" || kind === "sqlserver";
+			const entriesOf = (key) => (Array.isArray(tbls[key]) ? tbls[key] : []);
+			// 三层语义的库（pg/gaussdb/sqlserver）：schema 键（"db.schema"）存在时用它，否则回落到旧的库级清单
+			const entriesFor = (db, locator) => (Array.isArray(tbls[locator]) ? tbls[locator] : (locator !== db && Array.isArray(tbls[db]) ? tbls[db] : []));
+			const entryOf = (db, locator, table) => entriesFor(db, locator).find((e) => nameOf(e) === table);
 			const ruleOf = (db, table) => {
 				if (dateRules.some((r) => r.database === db && r.table === table)) return "date";
 				if (sampleRules.some((r) => r.database === db && r.table === table)) return "sample";
@@ -3097,30 +3114,46 @@ window.__ModuleLoader__.load({
 						return next;
 					});
 					setTbls((m) => {
-						const next = { ...m };
-						delete next[db];
+						const next = {};
+						for (const k of Object.keys(m)) if (k !== db && !k.startsWith(db + ".")) next[k] = m[k];
+						return next;
+					});
+					setSchemasOf((m) => { const next = { ...m }; delete next[db]; return next; });
+					setOpenSchemas((m) => {
+						const next = {};
+						for (const k of Object.keys(m)) if (!k.startsWith(db + ".")) next[k] = m[k];
+						return next;
+					});
+					setTablesOf((m) => {
+						const next = {};
+						for (const k of Object.keys(m)) if (k !== db && !k.startsWith(db + ".")) next[k] = m[k];
 						return next;
 					});
 					setDateRules((cur) => cur.filter((r) => r.database !== db));
 					setSampleRules((cur) => cur.filter((r) => r.database !== db));
 				}
 			}
-			function setTable(db, table, on) {
+			function setTable(db, locator, table, on) {
 				setTbls((m) => {
-					const arr = Array.isArray(m[db]) ? m[db].slice() : [];
+					const base = Array.isArray(m[locator])
+						? m[locator].slice()
+						: (locator !== db && Array.isArray(m[db]) ? m[db].map((e) => (typeof e === "string" ? { name: e } : { ...e })) : []);
+					const arr = base;
 					const idx = arr.findIndex((e) => nameOf(e) === table);
 					if (on && idx < 0) arr.push({ name: table });
 					if (!on && idx >= 0) arr.splice(idx, 1);
-					return { ...m, [db]: arr };
+					return { ...m, [locator]: arr };
 				});
 				if (!on) setRule(db, table, "none");
 			}
-			function setTableMode(db, table, mode) {
+			function setTableMode(db, locator, table, mode) {
 				setTbls((m) => {
-					const arr = Array.isArray(m[db]) ? m[db].slice() : [];
+					const arr = Array.isArray(m[locator])
+						? m[locator].slice()
+						: (locator !== db && Array.isArray(m[db]) ? m[db].map((e) => (typeof e === "string" ? { name: e } : { ...e })) : []);
 					const idx = arr.findIndex((e) => nameOf(e) === table);
 					if (idx >= 0) arr[idx] = mode === "full" ? { name: table, mode: "full" } : { name: table };
-					return { ...m, [db]: arr };
+					return { ...m, [locator]: arr };
 				});
 			}
 			function setRule(db, table, kind) {
@@ -3147,30 +3180,59 @@ window.__ModuleLoader__.load({
 					setErr(String((e && e.message) || e));
 				}
 			}
-			async function expand(db) {
-				setExpanded((m) => ({ ...m, [db]: !m[db] }));
-				if (tablesOf[db]) return;
+			// 选中「Таблицы」时按需加载表清单；已加载过就不再请求。三层语义按 "db.schema" 定位
+			async function ensureTables(locator) {
+				if (tablesOf[locator] !== undefined) return;
+				setTablesOf((m) => ({ ...m, [locator]: null }));
 				try {
-					const list = await api("tables" + qs({ project: props.projectPath, connId: g.connId, database: db }));
-					setTablesOf((m) => ({ ...m, [db]: Array.isArray(list) ? list.map((x) => ({ name: String(x.name), schema: x.schema })) : [] }));
+					const list = await api("grant-tables" + qs({ project: props.projectPath, connId: g.connId, database: locator }));
+					setTablesOf((m) => ({ ...m, [locator]: Array.isArray(list) ? list.map((x) => ({ name: String(x.name), schema: x.schema })) : [] }));
+				} catch (e) {
+					setTablesOf((m) => { const next = { ...m }; delete next[locator]; return next; });
+					setErr(String((e && e.message) || e));
+				}
+			}
+			// 先取模式清单，再逐模式加载表清单（三层语义）；模式树默认全部展开
+			async function ensureSchemas(db) {
+				if (schemasOf[db] !== undefined) return;
+				setSchemasOf((m) => ({ ...m, [db]: null }));
+				try {
+					const data = await api("grant-schemas" + qs({ project: props.projectPath, connId: g.connId, database: db }));
+					const list = Array.isArray(data) ? data.map(String) : [];
+					setSchemasOf((m) => ({ ...m, [db]: list }));
+					setOpenSchemas((m) => {
+						const next = { ...m };
+						for (const s of list) if (next[db + "." + s] === undefined) next[db + "." + s] = true;
+						return next;
+					});
+					for (const s of list) void ensureTables(db + "." + s);
+				} catch (e) {
+					setSchemasOf((m) => { const next = { ...m }; delete next[db]; return next; });
+					setErr(String((e && e.message) || e));
+				}
+			}
+			async function loadCols(db, locator, table) {
+				const key = locator + ":" + table;
+				if (colsOf[key]) return;
+				try {
+					const list = await api("grant-columns" + qs({ project: props.projectPath, connId: g.connId, table, database: locator }));
+					setColsOf((m) => ({ ...m, [key]: Array.isArray(list) ? list.map((c) => String(c.name)) : [] }));
 				} catch (e) {
 					setErr(String((e && e.message) || e));
 				}
 			}
-			async function loadCols(db, table) {
-				const key = db + "." + table;
-				if (colsOf[key]) return;
-				try {
-					const list = await api("grant-columns" + qs({ project: props.projectPath, connId: g.connId, table, database: db }));
-					setColsOf((m) => ({ ...m, [key]: Array.isArray(list) ? list.map((c) => String(c.name)) : [] }));
-				} catch (e) {
-					setErr(String((e && e.message) || e));
+			function loadOpenData() {
+				for (const d of dbs) {
+					if (dbModes[d] !== "partial") continue;
+					if (hasSchemas) void ensureSchemas(d);
+					else void ensureTables(d);
 				}
 			}
 			function toggleOpen() {
 				const next = !open;
 				setOpen(next);
 				if (next && allDbs === null) loadDbs();
+				if (next) loadOpenData();
 			}
 			function payload() {
 				if (level === "all") return { level: "all" };
@@ -3180,13 +3242,17 @@ window.__ModuleLoader__.load({
 				if (Object.keys(dm).length) scope.databaseModes = dm;
 				const tt = {};
 				for (const d of dbs) {
-					const arr = entriesOf(d);
-					if (arr.length) tt[d] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));
+					if (dbModes[d] !== "partial") continue;
+					for (const k of Object.keys(tbls)) {
+						if (k !== d && !k.startsWith(d + ".")) continue;
+						const arr = Array.isArray(tbls[k]) ? tbls[k] : [];
+						if (arr.length) tt[k] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));
+					}
 				}
 				if (Object.keys(tt).length) scope.tables = tt;
-				const dr = dateRules.filter((r) => dbs.includes(r.database) && r.table && r.column);
+				const dr = dateRules.filter((r) => dbModes[r.database] === "partial" && dbs.includes(r.database) && r.table && r.column);
 				if (dr.length) scope.dateRules = dr.map((r) => ({ database: r.database, table: r.table, column: r.column, ...(r.days ? { days: Number(r.days) } : {}) }));
-				const sr = sampleRules.filter((r) => dbs.includes(r.database) && r.table);
+				const sr = sampleRules.filter((r) => dbModes[r.database] === "partial" && dbs.includes(r.database) && r.table);
 				if (sr.length) scope.sampleRules = sr.map((r) => ({ database: r.database, table: r.table }));
 				return scope;
 			}
@@ -3206,14 +3272,15 @@ window.__ModuleLoader__.load({
 			}
 
 			/** 单表行：勾选 + 模式 + 规则 + 日期窗口明细 */
-			function tableRow(db, tb) {
-				const on = entriesOf(db).some((e) => nameOf(e) === tb.name);
-				const e0 = entryOf(db, tb.name);
+			function tableRow(db, locator, tb) {
+				const on = entriesFor(db, locator).some((e) => nameOf(e) === tb.name);
+				const e0 = entryOf(db, locator, tb.name);
+				const colsKey = locator + ":" + tb.name;
 				const rule = ruleOf(db, tb.name);
 				const dateRule = dateRules.find((r) => r.database === db && r.table === tb.name);
 				const kids = [
 					React.createElement("label", { key: "chk", className: "dbt-row", style: { gap: 6, cursor: "pointer", minHeight: 22, flexWrap: "nowrap" } },
-						React.createElement("input", { type: "checkbox", checked: on, disabled: busy, onChange: (e) => setTable(db, tb.name, e.target.checked) }),
+						React.createElement("input", { type: "checkbox", checked: on, disabled: busy, onChange: (e) => setTable(db, locator, tb.name, e.target.checked) }),
 						React.createElement("span", { className: "dbt-mono" }, tb.name)),
 				];
 				if (on) {
@@ -3223,7 +3290,7 @@ window.__ModuleLoader__.load({
 						"aria-label": t("scopeTableMode", { table: tb.name }),
 						value: modeOf(e0),
 						disabled: busy,
-						onChange: (e) => setTableMode(db, tb.name, e.target.value),
+						onChange: (e) => setTableMode(db, locator, tb.name, e.target.value),
 					},
 					React.createElement("option", { value: "partial" }, t("scopePartial")),
 					React.createElement("option", { value: "full" }, t("scopeFull"))));
@@ -3237,7 +3304,7 @@ window.__ModuleLoader__.load({
 						disabled: busy,
 						onChange: (e) => {
 							setRule(db, tb.name, e.target.value);
-							if (e.target.value === "date") loadCols(db, tb.name);
+							if (e.target.value === "date") loadCols(db, locator, tb.name);
 						},
 					},
 					React.createElement("option", { value: "none" }, t("scopeRuleNone")),
@@ -3246,14 +3313,14 @@ window.__ModuleLoader__.load({
 				}
 				if (rule === "date") {
 					const colKids = [React.createElement("option", { key: "__", value: "" }, t("scopeColumn"))];
-					for (const c of colsOf[db + "." + tb.name] || []) colKids.push(React.createElement("option", { key: c, value: c }, c));
+					for (const c of colsOf[colsKey] || []) colKids.push(React.createElement("option", { key: c, value: c }, c));
 					kids.push(React.createElement("span", { key: "date", className: "dbt-scope-rule" },
 						React.createElement("select", {
 							className: "dbt-in dbt-in-sm",
 							"aria-label": t("scopeColumn"),
 							value: (dateRule && dateRule.column) || "",
 							disabled: busy,
-							onFocus: () => loadCols(db, tb.name),
+							onFocus: () => loadCols(db, locator, tb.name),
 							onChange: (e) => patchDate(db, tb.name, { column: e.target.value }),
 						}, colKids),
 						React.createElement("input", {
@@ -3267,7 +3334,7 @@ window.__ModuleLoader__.load({
 							onChange: (e) => patchDate(db, tb.name, { days: Number(e.target.value) || 0 }),
 						})));
 				}
-				return React.createElement("div", { key: tb.name, className: "dbt-row dbt-scope-tb" }, kids);
+				return React.createElement("div", { key: locator + ":" + tb.name, className: "dbt-row dbt-scope-tb" }, kids);
 			}
 
 			if (!g.mode) return null;
@@ -3290,35 +3357,66 @@ window.__ModuleLoader__.load({
 
 			const dbRows = list.map((db) => {
 				const on = dbs.includes(db);
+				const mode = dbModes[db] === "partial" ? "partial" : "full";
 				const kids = [
 					React.createElement("label", { key: "chk", className: "dbt-row", style: { gap: 6, cursor: "pointer", minHeight: 22, flexWrap: "nowrap" } },
 						React.createElement("input", { type: "checkbox", checked: on, disabled: busy, onChange: (e) => toggleDb(db, e.target.checked) }),
 						React.createElement("span", { className: "dbt-mono" }, db)),
 				];
 				if (on) {
-					kids.push(React.createElement("select", {
+					// 两态开关替代下拉：默认「Полностью」，选「Таблицы」立即展开并加载表清单
+					kids.push(React.createElement("div", {
 						key: "mode",
-						className: "dbt-in dbt-in-sm",
+						className: "dbt-seg dbt-seg-sm dbt-seg-dbmode",
+						role: "group",
 						"aria-label": t("scopeDbMode", { db }),
-						value: dbModes[db] === "partial" ? "partial" : "full",
-						disabled: busy,
-						onChange: (e) => patchDbMode(db, e.target.value),
 					},
-					React.createElement("option", { value: "partial" }, t("scopePartial")),
-					React.createElement("option", { value: "full" }, t("scopeFull"))));
-					kids.push(React.createElement("button", {
-						key: "tbl",
-						type: "button",
-						className: "dbt-btn dbt-btn-sm",
-						"aria-expanded": !!expanded[db],
-						disabled: busy,
-						onClick: () => expand(db),
-					}, t("scopeTables")));
+						[["full", t("scopeFull")], ["partial", t("scopeTables")]].map(([v, label]) => React.createElement("button", {
+							key: v,
+							type: "button",
+							role: "radio",
+							"aria-checked": mode === v,
+							className: mode === v ? "active" : "",
+							disabled: busy,
+							onClick: () => {
+								patchDbMode(db, v);
+								if (v === "partial") { if (hasSchemas) void ensureSchemas(db); else void ensureTables(db); }
+							},
+						}, label))));
 				}
 				const row = [React.createElement("div", { key: "row", className: "dbt-row dbt-scope-db" }, kids)];
-				if (on && expanded[db]) {
+				if (on && mode === "partial") {
 					row.push(React.createElement("div", { key: "tbls", className: "dbt-scope-tbls" },
-						(tablesOf[db] || []).map((tb) => tableRow(db, tb))));
+						hasSchemas
+							? schemasOf[db] === undefined || schemasOf[db] === null
+								? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading"))
+								: schemasOf[db].length === 0
+									? React.createElement("div", { className: "dbt-muted" }, t("scopeNoSchemas"))
+									: schemasOf[db].map((sc) => {
+										const loc = db + "." + sc;
+										const expanded = openSchemas[loc] !== false;
+										return React.createElement("div", { key: loc, className: "dbt-scope-schema" },
+											React.createElement("button", {
+												type: "button",
+												className: "dbt-scope-schemahead",
+												"aria-expanded": expanded,
+												disabled: busy,
+												onClick: () => setOpenSchemas((m) => ({ ...m, [loc]: !expanded })),
+											},
+											React.createElement("span", { className: "dbt-arc", "aria-hidden": "true" }, expanded ? "▾" : "▸"),
+											React.createElement("span", { className: "dbt-mono" }, sc)),
+											expanded ? React.createElement("div", { className: "dbt-scope-schema-tbls" },
+												tablesOf[loc] === undefined
+													? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading"))
+													: (tablesOf[loc] || []).length === 0
+														? React.createElement("div", { className: "dbt-muted" }, t("scopeNoTables"))
+														: (tablesOf[loc] || []).map((tb) => tableRow(db, loc, tb))) : null);
+									})
+							: tablesOf[db] === undefined
+								? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading"))
+								: (tablesOf[db] || []).length === 0
+									? React.createElement("div", { className: "dbt-muted" }, t("scopeNoTables"))
+									: (tablesOf[db] || []).map((tb) => tableRow(db, db, tb))));
 				}
 				return React.createElement("div", { key: db, className: "dbt-scope-dbwrap" }, row);
 			});
@@ -6192,6 +6290,18 @@ window.__ModuleLoader__.load({
 		const inject = ["slots", "sidebarRightTabs", "locale"];
 
 		function apply(ctx) {
+			// 诊断锚点：把加载版本和未捕获错误留在 window 上，便于没有 DevTools 时排查
+			window.__dbt_diag = { version: "3.1.5", loadedAt: Date.now() };
+			window.__dbt_err = window.__dbt_err || null;
+			if (!window.__dbt_errHooked && typeof window.addEventListener === "function") {
+				window.__dbt_errHooked = 1;
+				window.addEventListener("error", function (ev) {
+					try { window.__dbt_err = String((ev && ev.message) || ev) + " @ " + String((ev && ev.filename) || "") + ":" + String((ev && ev.lineno) || ""); } catch (e) { /* ignore */ }
+				});
+				window.addEventListener("unhandledrejection", function (ev) {
+					try { window.__dbt_err = "rejection: " + String((ev && ev.reason && (ev.reason.stack || ev.reason.message)) || ev.reason); } catch (e) { /* ignore */ }
+				});
+			}
 			ensureStyles();
 			if (ctx.locale) {
 				attachLocale(ctx.locale);
@@ -6215,6 +6325,34 @@ window.__ModuleLoader__.load({
 
 			// 页签正文：宿主注入标准 props { sessionId, useTabInfo, useSessions? }。
 			// useTabInfo().tab.visible 同时表达「页签激活」与「右侧栏展开/非后台会话」，可直接当 visible 用。
+			// 兜底边界：宿主 SlotErrorBoundary 会把抛错席位永久除名，且控制台不易取到堆栈。
+			// 这里就近捕获，把错误画在面板里，既保住席位，也让问题一眼可见。
+			const DbtBoundaryBase = (React && React.Component) || class {}; // 测试桩里的假 React 没有 Component
+			class DbtErrorBoundary extends DbtBoundaryBase {
+				constructor(props) {
+					super(props);
+					this.state = { error: null };
+				}
+				static getDerivedStateFromError(error) {
+					return { error: error };
+				}
+				componentDidCatch(error, info) {
+					try {
+						const text = String((error && error.stack) || error);
+						window.__dbt_err = text + "\n" + String((info && info.componentStack) || "");
+					} catch (e) { /* ignore */ }
+				}
+				render() {
+					if (this.state.error) {
+						const text = String((this.state.error && (this.state.error.stack || this.state.error.message)) || this.state.error);
+						return React.createElement("div", { className: "dbt-panel" },
+							React.createElement("div", { className: "dbt-muted", style: { padding: 12, fontWeight: 600 } }, "db-tool render error"),
+							React.createElement("pre", { style: { padding: 12, margin: 0, fontSize: 10, lineHeight: 1.4, whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--dbt-danger, #ff453a)" } }, text.slice(0, 2000)));
+					}
+					return this.props.children;
+				}
+			}
+
 			function DbToolBody(props) {
 				// useTabInfo 在页签记录未提交时会 throw。异常一旦冒到宿主 SlotErrorBoundary，
 				// 该席位条目会被 abdicate 永久除名（宿主 entriesOfSlot 过滤后无 delete 路径），
@@ -6232,11 +6370,12 @@ window.__ModuleLoader__.load({
 						return row ? row.cwd : undefined;
 					})
 					: undefined;
-				return React.createElement(DbToolRoot, {
-					ctx: ctx,
-					visible: info.tab.visible,
-					scope: { sessionId: props.sessionId, cwd: cwd },
-				});
+				return React.createElement(DbtErrorBoundary, null,
+					React.createElement(DbToolRoot, {
+						ctx: ctx,
+						visible: info.tab.visible,
+						scope: { sessionId: props.sessionId, cwd: cwd },
+					}));
 			}
 
 			// 页签标题（chip）：数据库图标 + 当前语言标题，随语言切换重渲染。

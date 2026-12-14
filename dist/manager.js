@@ -381,6 +381,36 @@ export class DbToolService {
             throw this.toDriverError(e);
         }
     }
+    /** 授权面板用：模式清单不收窄（数据锁编辑器要能列出未纳入范围的模式） */
+    async grantSchemas(projectPath, connId, database) {
+        const access = this.accessFor(projectPath, connId, false);
+        const adapter = await this.adapterFor(connId, access.mode);
+        if (!adapter.listSchemas)
+            return [];
+        try {
+            const result = await adapter.listSchemas(database);
+            this.audit(access.key, connId, 'grant_schemas', database ?? 'default', 'none', false, true);
+            return result;
+        }
+        catch (e) {
+            this.audit(access.key, connId, 'grant_schemas', database ?? 'default', 'none', false, false, this.errText(e));
+            throw this.toDriverError(e);
+        }
+    }
+    /** 授权面板用：表清单不收窄（数据锁的表选择器要能编辑尚未纳入范围的表） */
+    async grantTables(projectPath, connId, database) {
+        const access = this.accessFor(projectPath, connId, false);
+        const adapter = await this.adapterFor(connId, access.mode);
+        try {
+            const result = await adapter.listTables(database);
+            this.audit(access.key, connId, 'grant_tables', database ?? 'default', 'none', false, true);
+            return result;
+        }
+        catch (e) {
+            this.audit(access.key, connId, 'grant_tables', database ?? 'default', 'none', false, false, this.errText(e));
+            throw this.toDriverError(e);
+        }
+    }
     async tables(projectPath, connId, database) {
         const { key, adapter, scope } = await this.authorize(projectPath, connId, false, database);
         const auditStmt = `TABLES${database ? ` @ ${database}` : ''}`;

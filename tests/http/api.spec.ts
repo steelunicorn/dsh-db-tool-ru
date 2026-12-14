@@ -511,6 +511,52 @@ describe('业务路由与确认流程', () => {
     expect((await get(`/api/grant-columns?project=${encodeURIComponent(fx.projectA)}&connId=${CONN_ID}`)).json.code).toBe('INVALID_ARGUMENT');
   });
 
+  it('GET /api/grant-schemas、/api/grant-tables：模式与表清单不受范围收窄影响', async () => {
+    const { fx } = await ensureStarted();
+    const q = `project=${encodeURIComponent(fx.projectA)}&connId=${CONN_ID}`;
+    // 范围收窄到 partial 且表清单为空：公开浏览清单被收窄，编辑器清单仍给全集
+    const put = await fetch(`${base}/api/grants`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectPath: fx.projectA,
+        connId: CONN_ID,
+        mode: 'rw',
+        dataScope: { level: 'scoped', databases: ['app'], databaseModes: { app: 'partial' } },
+      }),
+    });
+    expect(((await put.json()) as any).ok).toBe(true);
+
+		try {
+			// 浏览用表清单被范围收窄为空；授权面板用的表清单不收窄
+			expect((await get(`/api/tables?${q}&database=app`)).json.data).toEqual([]);
+			expect((await get(`/api/grant-tables?${q}&database=app`)).json.data).toHaveLength(1);
+			expect((await get(`/api/grant-schemas?${q}&database=app`)).json.data).toEqual(['public', 'app']);
+		} finally {
+			await fetch(`${base}/api/grants`, {
+				method: 'DELETE',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ projectPath: fx.projectA, connId: CONN_ID }),
+			});
+			fx.service.grant(fx.projectA, CONN_ID, 'rw');
+		}
+		// 未授权项目不能借这个入口枚举
+    expect(
+      (await get(`/api/grant-schemas?project=${encodeURIComponent(fx.projectB)}&connId=${CONN_ID}&database=app`)).json.code,
+    ).toBe('UNAUTHORIZED_PROJECT');
+    expect(
+      (await get(`/api/grant-tables?project=${encodeURIComponent(fx.projectB)}&connId=${CONN_ID}&database=app`)).json.code,
+    ).toBe('UNAUTHORIZED_PROJECT');
+
+    const restore = await fetch(`${base}/api/grants`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath: fx.projectA, connId: CONN_ID }),
+    });
+    expect(((await restore.json()) as any).ok).toBe(true);
+    fx.service.grant(fx.projectA, CONN_ID, 'rw');
+  });
+
   it('GET /api/preview total=1：适配器无 countRows 时响应缺 total（前端退化为无总页数模式）', async () => {
     const { fx } = await ensureStarted();
     const q = `project=${encodeURIComponent(fx.projectA)}&connId=${CONN_ID}`;

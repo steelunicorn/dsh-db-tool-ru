@@ -292,6 +292,13 @@ async function route(req, res, service, path, q, opts) {
     if (path === '/api/grant-columns' && req.method === 'GET') {
         return sendOk(res, await service.grantColumns(projectOf(q), required(q, 'connId'), required(q, 'table'), q.get('database') ?? undefined));
     }
+    // 授权面板：模式/表清单不收窄（数据锁编辑器要能列出未纳入范围的模式与表）
+    if (path === '/api/grant-schemas' && req.method === 'GET') {
+        return sendOk(res, await service.grantSchemas(projectOf(q), required(q, 'connId'), q.get('database') ?? undefined));
+    }
+    if (path === '/api/grant-tables' && req.method === 'GET') {
+        return sendOk(res, await service.grantTables(projectOf(q), required(q, 'connId'), q.get('database') ?? undefined));
+    }
     if (path === '/api/search-tables' && req.method === 'GET') {
         const limit = q.get('limit') !== null ? Number(q.get('limit')) : undefined;
         return sendOk(res, await service.searchTables(projectOf(q), required(q, 'connId'), required(q, 'keyword'), q.get('database') ?? undefined, limit));

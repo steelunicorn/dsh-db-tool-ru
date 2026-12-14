@@ -31,6 +31,15 @@ function functionBody(name: string): string[] {
 }
 
 describe('grant scope editor', () => {
+	it('legacy grant with databases but no dataScope must not throw (saved=null, initScoped=true)', () => {
+		// Живой дефект: у старой выдачи есть только databases, dataScope нет → saved=null, initScoped=true;
+		// инициализация читала saved.tables / saved.dateRules и роняла панель целиком.
+		expect(src).toMatch(/initScoped && saved && saved\.tables/);
+		expect(src).toMatch(/initScoped && saved \? \(saved\.dateRules/);
+		expect(src).toMatch(/initScoped && saved \? \(saved\.sampleRules/);
+		expect(src).not.toMatch(/initScoped && saved\.tables/);
+	});
+
 	const body = functionBody('GrantScopeEditor');
 
 	it('монтируется в карточке и только при доступе; отдельного списка баз нет', () => {
@@ -56,9 +65,9 @@ describe('grant scope editor', () => {
 		expect(joined).toContain('if (level === "all") return { level: "all" };');
 		expect(joined).toContain('const scope = { level: "scoped", databases: dbs.slice() };');
 		expect(joined).toContain('if (dbModes[d] === "partial") dm[d] = "partial";');
-		expect(joined).toContain('if (arr.length) tt[d] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));');
-		expect(joined).toContain('const dr = dateRules.filter((r) => dbs.includes(r.database) && r.table && r.column);');
-		expect(joined).toContain('const sr = sampleRules.filter((r) => dbs.includes(r.database) && r.table);');
+		expect(joined).toContain('if (arr.length) tt[k] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));');
+		expect(joined).toContain('const dr = dateRules.filter((r) => dbModes[r.database] === "partial" && dbs.includes(r.database) && r.table && r.column);');
+		expect(joined).toContain('const sr = sampleRules.filter((r) => dbModes[r.database] === "partial" && dbs.includes(r.database) && r.table);');
 	});
 
 	it('фильтр и кнопки выбора работают по видимому списку', () => {
@@ -71,11 +80,14 @@ describe('grant scope editor', () => {
 		expect(joined).toContain('for (const d of list) toggleDb(d, on);');
 	});
 
-	it('дефолт для отмеченной базы — Полностью, селектор виден только у отмеченной', () => {
+	it('дефолт для отмеченной базы — «Полностью», переключатель виден только у отмеченной', () => {
 		const joined = body.join('\n');
-		expect(joined).toContain('value: dbModes[db] === "partial" ? "partial" : "full"');
+		expect(joined).toContain('const mode = dbModes[db] === "partial" ? "partial" : "full";');
 		expect(joined).toContain('if (on) {');
-		expect(joined).toContain('React.createElement("option", { value: "full" }, t("scopeFull"))');
+		expect(joined).toContain('dbt-seg dbt-seg-sm dbt-seg-dbmode');
+		expect(joined).toContain('t("scopeTables")');
+		expect(joined).toContain('void ensureTables(db)');
+		expect(joined).toContain('on && mode === "partial"');
 	});
 
 	it('сохранение — PUT grants с dataScope', () => {
@@ -91,7 +103,7 @@ describe('grant scope editor', () => {
 	});
 
 	it('ключи scope* есть во всех трёх словарях', () => {
-		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading']) {
+		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading', 'scopeNoSchemas']) {
 			const hits = lines.filter((l) => l.includes(key + ':')).length;
 			expect(hits, key).toBe(3);
 		}
@@ -101,5 +113,17 @@ describe('grant scope editor', () => {
 		for (const cls of ['.dbt-lock{', '.dbt-lockhead{', '.dbt-locksum{', '.dbt-scope-dbs{', '.dbt-scope-tb{', '.dbt-in-sm{', '.dbt-btn-sm{']) {
 			expect(src, cls).toContain('"' + cls);
 		}
+	});
+
+	it('схемное дерево: grant-schemas → grant-tables по locator "db.schema"', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('const hasSchemas = kind === "postgresql" || kind === "gaussdb" || kind === "sqlserver";');
+		expect(joined).toContain('api("grant-schemas" + qs({ project: props.projectPath, connId: g.connId, database: db }))');
+		expect(joined).toContain('api("grant-tables" + qs({ project: props.projectPath, connId: g.connId, database: locator }))');
+		expect(joined).toContain('const loc = db + "." + sc;');
+		expect(joined).toContain('void ensureSchemas(db)');
+		expect(joined).toContain('t("scopeNoSchemas")');
+		expect(joined).not.toContain('api("tables"');
+		expect(joined).not.toContain('api("schemas"');
 	});
 });

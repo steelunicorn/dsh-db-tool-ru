@@ -142,7 +142,7 @@ describe('库白名单已并入编辑器：旧选择器移除', () => {
 		expect(rowsText).toContain('if (on) {');
 		expect(rowsText).toContain('t("scopeDbMode", { db })');
 		expect(rowsText).toContain('t("scopeFull")');
-		expect(rowsText).toContain('t("scopePartial")');
+		expect(rowsText).toContain('t("scopeTables")');
 	});
 
 	it('смена режима сохраняет область и legacy-список баз', () => {
