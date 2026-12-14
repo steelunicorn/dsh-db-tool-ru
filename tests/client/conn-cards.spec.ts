@@ -165,10 +165,10 @@ afterEach(() => {
 /* ---------- 1. 源码结构：卡片网格与状态圆点样式落地 ---------- */
 
 describe('1 卡片网格样式（源码断言）', () => {
-	it('dbt-conncards 网格容器：auto-fill + minmax 自适应列数与卡片大小', () => {
+	it('dbt-conncards 网格容器：одна карточка на строку', () => {
 		const m = /\.dbt-conncards\{([^}]*)\}/.exec(src);
 		expect(m, '缺少 .dbt-conncards 样式').toBeTruthy();
-		expect(m![1]).toContain('grid-template-columns:repeat(auto-fill,minmax(');
+		expect(m![1]).toContain('grid-template-columns:minmax(0,1fr)');
 		expect(m![1]).toContain('gap:8px');
 	});
 
@@ -207,9 +207,9 @@ describe('1 卡片网格样式（源码断言）', () => {
 		expect(btn![1]).toContain('min-width:0');
 		expect(btn![1]).toContain('text-overflow:ellipsis');
 		expect(btn![1]).toContain('overflow:hidden');
-		// 200px 的卡片装不下三个 nowrap 按钮（会顶出边框），最小宽度必须放大
+		// карточка занимает всю строку, поэтому три nowrap-кнопки помещаются
 		const grid = /\.dbt-conncards\{([^}]*)\}/.exec(src);
-		expect(grid![1]).toContain('minmax(var(--dbt-card-min,280px),1fr)');
+		expect(grid![1]).toContain('grid-template-columns:minmax(0,1fr)');
 	});
 
 	it('连接管理与项目授权都用卡片网格，不再渲染 inset grouped 行', () => {

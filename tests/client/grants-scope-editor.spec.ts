@@ -106,7 +106,7 @@ describe('grant scope editor', () => {
 	});
 
 	it('ключи scope* есть во всех трёх словарях', () => {
-		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeSchemaMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading', 'scopeNoSchemas']) {
+		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeSchemaMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading', 'scopeNoSchemas', 'scopeNoTablesMatch', 'scopeTableFilter']) {
 			const hits = lines.filter((l) => l.includes(key + ':')).length;
 			expect(hits, key).toBe(3);
 		}
@@ -128,6 +128,19 @@ describe('grant scope editor', () => {
 		expect(joined).toContain('t("scopeNoSchemas")');
 		expect(joined).not.toContain('api("tables"');
 		expect(joined).not.toContain('api("schemas"');
+	});
+
+	it('фильтр таблиц в частичной схеме слева от селектора режима', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('const [tableQ, setTableQ] = React.useState({});');
+		expect(joined).toContain('t("scopeTableFilter")');
+		expect(joined).toContain('t("scopeNoTablesMatch")');
+		expect(joined).toContain('sTq === "" || nameOf(tb).toLowerCase().includes(sTq)');
+		const rowStart = joined.indexOf('const sKids = [');
+		const filterPos = joined.indexOf('dbt-scope-tfilter', rowStart);
+		const modePos = joined.indexOf('if (sOn) {', rowStart);
+		expect(filterPos).toBeGreaterThan(-1);
+		expect(modePos).toBeGreaterThan(filterPos);
 	});
 
 	it('схемы: чекбокс и селектор «Полностью | Частично», частичный режим раскрывает таблицы', () => {

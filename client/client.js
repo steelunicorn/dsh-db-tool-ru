@@ -373,6 +373,8 @@ window.__ModuleLoader__.load({
 			scopeLoading: "加载中…",
 			scopeNoTables: "这条连接没有返回任何表",
 			scopeNoSchemas: "这条连接没有返回任何模式",
+			scopeTableFilter: "按表名筛选",
+			scopeNoTablesMatch: "没有匹配的表",
 			grantDbToggle: "库范围",
 			grantDbSelectAll: "全选",
 			grantDbClearAll: "全不选",
@@ -736,6 +738,8 @@ window.__ModuleLoader__.load({
 			scopeLoading: "Loading…",
 			scopeNoTables: "This connection returned no tables",
 			scopeNoSchemas: "This connection returned no schemas",
+			scopeTableFilter: "Filter tables by name",
+			scopeNoTablesMatch: "No tables match the filter",
 			grantDbToggle: "Database scope",
 			grantDbSelectAll: "Select all",
 			grantDbClearAll: "Clear all",
@@ -1095,6 +1099,8 @@ window.__ModuleLoader__.load({
 			scopeLoading: "Загрузка…",
 			scopeNoTables: "Эта база не вернула ни одной таблицы",
 			scopeNoSchemas: "Эта база не вернула ни одной схемы",
+			scopeTableFilter: "Фильтр по имени таблицы",
+			scopeNoTablesMatch: "Нет таблиц, подходящих под фильтр",
 			grantDbToggle: "Список баз",
 			grantDbSelectAll: "Выбрать все",
 			grantDbClearAll: "Снять все",
@@ -1632,7 +1638,7 @@ window.__ModuleLoader__.load({
 				// 深/浅主题由 token 媒体查询统一反转。卡片带 hairline 描边 + 独立表面，
 				// 让每张连接读作一个离散卡片对象而非表单行。
 				"/* ===== 连接管理：卡片网格（auto-fill 随侧栏宽度自适应列数与卡片大小） ===== */",
-				".dbt-conncards{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--dbt-card-min,280px),1fr));gap:8px;}",
+				".dbt-conncards{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;}",
 				".dbt-conncard{background:var(--dbt-surface);border:1px solid var(--dbt-separator);border-radius:var(--dbt-radius-card);padding:12px;display:flex;flex-direction:column;gap:6px;min-width:0;box-sizing:border-box;}",
 				".dbt-conncard-head{display:flex;gap:6px;align-items:center;min-width:0;}",
 				".dbt-conncard-name{flex:1;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
@@ -1819,6 +1825,7 @@ window.__ModuleLoader__.load({
 				".dbt-scope-filter{display:flex;gap:8px;align-items:center;flex-wrap:wrap}",
 				".dbt-scope-filter .dbt-in{flex:1 1 140px;min-width:0}",
 				".dbt-scope-db .dbt-in-sm,.dbt-scope-tb .dbt-in-sm{flex:0 0 auto;width:auto;min-width:72px}",
+				".dbt-scope-db .dbt-scope-tfilter{flex:1 1 120px;min-width:0;width:auto}",
 				".dbt-scope-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 				".dbt-btn-sm{padding:2px 8px;font-size:var(--dbt-caption)}",
 				".dbt-seg-sm button{height:22px;padding:0 8px;font-size:var(--dbt-caption)}",
@@ -3081,6 +3088,7 @@ window.__ModuleLoader__.load({
 			const [saving, setSaving] = React.useState(false);
 			const [err, setErr] = React.useState("");
 			const [q, setQ] = React.useState("");
+			const [tableQ, setTableQ] = React.useState({});
 			const busy = props.busy === "grant" || saving;
 
 			const nameOf = (e) => (typeof e === "string" ? e : (e && e.name) || "");
@@ -3141,6 +3149,11 @@ window.__ModuleLoader__.load({
 						for (const k of Object.keys(m)) if (k !== db && !k.startsWith(db + ".")) next[k] = m[k];
 						return next;
 					});
+					setTableQ((m) => {
+						const next = {};
+						for (const k of Object.keys(m)) if (k !== db && !k.startsWith(db + ".")) next[k] = m[k];
+						return next;
+					});
 					setDateRules((cur) => cur.filter((r) => r.database !== db));
 					setSampleRules((cur) => cur.filter((r) => r.database !== db));
 				}
@@ -3151,6 +3164,7 @@ window.__ModuleLoader__.load({
 				if (mode === "full") {
 					const names = (Array.isArray(tbls[loc]) ? tbls[loc] : []).map(nameOf);
 					setTbls((m) => { const next = { ...m }; delete next[loc]; return next; });
+					setTableQ((m) => { const next = { ...m }; delete next[loc]; return next; });
 					setDateRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
 					setSampleRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
 					return;
@@ -3166,6 +3180,7 @@ window.__ModuleLoader__.load({
 				const names = (Array.isArray(tbls[loc]) ? tbls[loc] : []).map(nameOf);
 				setSchemaModes((m) => { const next = { ...m }; delete next[loc]; return next; });
 				setTbls((m) => { const next = { ...m }; delete next[loc]; return next; });
+				setTableQ((m) => { const next = { ...m }; delete next[loc]; return next; });
 				setDateRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
 				setSampleRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
 			}
@@ -3449,11 +3464,25 @@ window.__ModuleLoader__.load({
 										const loc = db + "." + sc;
 										const sOn = schemaOn(db, loc);
 										const sMode = schemaModeOf(loc);
+										const sTq = (tableQ[loc] || "").trim().toLowerCase();
+										const sTables = (tablesOf[loc] || []).filter((tb) => sTq === "" || nameOf(tb).toLowerCase().includes(sTq));
 										const sKids = [
 											React.createElement("label", { key: "chk", className: "dbt-row", style: { gap: 6, cursor: "pointer", minHeight: 22, flexWrap: "nowrap" } },
 												React.createElement("input", { type: "checkbox", checked: sOn, disabled: busy, onChange: (e) => toggleSchema(db, sc, e.target.checked) }),
 												React.createElement("span", { className: "dbt-mono" }, sc)),
 										];
+										if (sOn && sMode === "partial") {
+											sKids.push(React.createElement("input", {
+												key: "tfilter",
+												className: "dbt-in dbt-in-sm dbt-scope-tfilter",
+												type: "search",
+												placeholder: t("scopeTableFilter"),
+												"aria-label": t("scopeTableFilter"),
+												value: tableQ[loc] || "",
+												disabled: busy,
+												onChange: (e) => setTableQ((m) => ({ ...m, [loc]: e.target.value })),
+											}));
+										}
 										if (sOn) {
 											sKids.push(React.createElement("div", {
 												key: "mode",
@@ -3479,7 +3508,9 @@ window.__ModuleLoader__.load({
 													? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading"))
 													: (tablesOf[loc] || []).length === 0
 														? React.createElement("div", { className: "dbt-muted" }, t("scopeNoTables"))
-														: (tablesOf[loc] || []).map((tb) => tableRow(db, loc, tb))) : null);
+														: sTables.length === 0
+															? React.createElement("div", { className: "dbt-muted" }, t("scopeNoTablesMatch"))
+															: sTables.map((tb) => tableRow(db, loc, tb))) : null);
 									})
 							: tablesOf[db] === undefined
 								? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading"))
@@ -6360,7 +6391,7 @@ window.__ModuleLoader__.load({
 
 		function apply(ctx) {
 			// 诊断锚点：把加载版本和未捕获错误留在 window 上，便于没有 DevTools 时排查
-			window.__dbt_diag = { version: "3.1.6", loadedAt: Date.now() };
+			window.__dbt_diag = { version: "3.1.7", loadedAt: Date.now() };
 			window.__dbt_err = window.__dbt_err || null;
 			if (!window.__dbt_errHooked && typeof window.addEventListener === "function") {
 				window.__dbt_errHooked = 1;

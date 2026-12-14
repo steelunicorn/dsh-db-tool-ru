@@ -54,6 +54,7 @@ describe('паритет словарей панели', () => {
 			'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn',
 			'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel',
 			'scopeLoading', 'scopeNoSchemas',
+			'scopeTableFilter', 'scopeNoTablesMatch',
 		];
 		for (const key of scopeKeys) {
 			expect(zh, 'zh:' + key).toContain(key);
