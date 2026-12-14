@@ -361,7 +361,7 @@ window.__ModuleLoader__.load({
 			scopeSchemaMode: "{schema} 的读取模式",
 			scopeTableMode: "{table} 的读取模式",
 			scopeRule: "{table} 的行范围",
-			scopeRuleNone: "无（前 50 行）",
+			scopeRuleNone: "前 50 行",
 			scopeRuleDate: "按日期",
 			scopeRuleSample: "随机抽取",
 			scopeColumn: "日期列",
@@ -726,7 +726,7 @@ window.__ModuleLoader__.load({
 			scopeSchemaMode: "Read mode for {schema}",
 			scopeTableMode: "Read mode for {table}",
 			scopeRule: "Row range for {table}",
-			scopeRuleNone: "None (first 50 rows)",
+			scopeRuleNone: "First 50 rows",
 			scopeRuleDate: "By date",
 			scopeRuleSample: "Random sample",
 			scopeColumn: "Date column",
@@ -1087,7 +1087,7 @@ window.__ModuleLoader__.load({
 			scopeSchemaMode: "Режим чтения схемы {schema}",
 			scopeTableMode: "Режим чтения таблицы {table}",
 			scopeRule: "Диапазон строк таблицы {table}",
-			scopeRuleNone: "Нет (первые 50 строк)",
+			scopeRuleNone: "Первые 50",
 			scopeRuleDate: "По дате",
 			scopeRuleSample: "Случайная выборка",
 			scopeColumn: "Колонка даты",
@@ -3191,7 +3191,7 @@ window.__ModuleLoader__.load({
 						: (locator !== db && Array.isArray(m[db]) ? m[db].map((e) => (typeof e === "string" ? { name: e } : { ...e })) : []);
 					const arr = base;
 					const idx = arr.findIndex((e) => nameOf(e) === table);
-					if (on && idx < 0) arr.push({ name: table });
+					if (on && idx < 0) arr.push({ name: table, mode: "full" });
 					if (!on && idx >= 0) arr.splice(idx, 1);
 					return { ...m, [locator]: arr };
 				});
@@ -3206,6 +3206,7 @@ window.__ModuleLoader__.load({
 					if (idx >= 0) arr[idx] = mode === "full" ? { name: table, mode: "full" } : { name: table };
 					return { ...m, [locator]: arr };
 				});
+				if (mode === "full") setRule(db, table, "none");
 			}
 			function setRule(db, table, kind) {
 				setDateRules((cur) => {
@@ -3344,6 +3345,7 @@ window.__ModuleLoader__.load({
 				const on = entriesFor(db, locator).some((e) => nameOf(e) === tb.name);
 				const e0 = entryOf(db, locator, tb.name);
 				const colsKey = locator + ":" + tb.name;
+				const tMode = modeOf(e0);
 				const rule = ruleOf(db, tb.name);
 				const dateRule = dateRules.find((r) => r.database === db && r.table === tb.name);
 				const kids = [
@@ -3352,18 +3354,23 @@ window.__ModuleLoader__.load({
 						React.createElement("span", { className: "dbt-mono" }, tb.name)),
 				];
 				if (on) {
-					kids.push(React.createElement("select", {
+					kids.push(React.createElement("div", {
 						key: "mode",
-						className: "dbt-in dbt-in-sm",
+						className: "dbt-seg dbt-seg-sm dbt-seg-dbmode",
+						role: "group",
 						"aria-label": t("scopeTableMode", { table: tb.name }),
-						value: modeOf(e0),
-						disabled: busy,
-						onChange: (e) => setTableMode(db, locator, tb.name, e.target.value),
 					},
-					React.createElement("option", { value: "partial" }, t("scopePartial")),
-					React.createElement("option", { value: "full" }, t("scopeFull"))));
+						[["full", t("scopeFull")], ["partial", t("scopePartial")]].map(([v, label]) => React.createElement("button", {
+							key: v,
+							type: "button",
+							role: "radio",
+							"aria-checked": tMode === v,
+							className: tMode === v ? "active" : "",
+							disabled: busy,
+							onClick: () => setTableMode(db, locator, tb.name, v),
+						}, label))));
 				}
-				if (on && modeOf(e0) === "partial") {
+				if (on && tMode === "partial") {
 					kids.push(React.createElement("select", {
 						key: "rule",
 						className: "dbt-in dbt-in-sm",
@@ -3375,8 +3382,8 @@ window.__ModuleLoader__.load({
 							if (e.target.value === "date") loadCols(db, locator, tb.name);
 						},
 					},
-					React.createElement("option", { value: "none" }, t("scopeRuleNone")),
 					React.createElement("option", { value: "date" }, t("scopeRuleDate")),
+					React.createElement("option", { value: "none" }, t("scopeRuleNone")),
 					React.createElement("option", { value: "sample" }, t("scopeRuleSample"))));
 				}
 				if (rule === "date") {
@@ -6391,7 +6398,7 @@ window.__ModuleLoader__.load({
 
 		function apply(ctx) {
 			// 诊断锚点：把加载版本和未捕获错误留在 window 上，便于没有 DevTools 时排查
-			window.__dbt_diag = { version: "3.1.7", loadedAt: Date.now() };
+			window.__dbt_diag = { version: "3.1.8", loadedAt: Date.now() };
 			window.__dbt_err = window.__dbt_err || null;
 			if (!window.__dbt_errHooked && typeof window.addEventListener === "function") {
 				window.__dbt_errHooked = 1;

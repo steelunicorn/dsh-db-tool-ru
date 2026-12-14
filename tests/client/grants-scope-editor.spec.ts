@@ -99,10 +99,28 @@ describe('grant scope editor', () => {
 
 	it('правила: режим таблицы и правило доступны только у выбранной таблицы', () => {
 		const joined = body.join('\n');
-		expect(joined).toContain('if (on && modeOf(e0) === "partial") {');
+		expect(joined).toContain('if (on && tMode === "partial") {');
 		expect(joined).toContain('React.createElement("option", { value: "none" }, t("scopeRuleNone"))');
 		expect(joined).toContain('React.createElement("option", { value: "date" }, t("scopeRuleDate"))');
 		expect(joined).toContain('React.createElement("option", { value: "sample" }, t("scopeRuleSample"))');
+	});
+
+	it('таблица: сегмент «Полностью | Частично», по умолчанию «Полностью», частично — дата / первые 50 / случайная выборка', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('const tMode = modeOf(e0);');
+		expect(joined).toContain('if (on && idx < 0) arr.push({ name: table, mode: "full" });');
+		expect(joined).toContain('if (mode === "full") setRule(db, table, "none");');
+		expect(joined).toContain('"dbt-seg dbt-seg-sm dbt-seg-dbmode"');
+		expect(joined).toContain('role: "group"');
+		const start = joined.indexOf('function tableRow(');
+		const end = joined.indexOf('if (!g.mode)', start);
+		const row = joined.slice(start, end);
+		expect(row).toContain('t("scopeFull")');
+		expect(row).toContain('t("scopePartial")');
+		expect(row).toContain('t("scopeRuleDate")');
+		expect(row).toContain('t("scopeRuleNone")');
+		expect(row).toContain('t("scopeRuleSample")');
+		expect(row).not.toContain('React.createElement("select", {\n\t\t\t\t\t\tkey: "mode"');
 	});
 
 	it('ключи scope* есть во всех трёх словарях', () => {
