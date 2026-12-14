@@ -43,6 +43,12 @@ This project has the dsh-db-tool-ru plugin installed, which lets the model opera
 | `NOT_SCALAR` | Under `format=text` the result is not 1 row × 1 column | Use `json`/`csv`, or aggregate into a single value in the SQL |
 | `EMPTY_RESULT` | 0 rows, or the value is `NULL` in text mode (`allow_empty` was not passed) | Check the query conditions; if an empty result is genuinely acceptable, pass `allow_empty: true` |
 
+### Data range and DATA_DENIED
+
+A grant may carry `dataScope`. Absent or `level: "all"` means no restriction; `level: "scoped"` allows only the listed databases/tables, with per-database and per-table `partial`/`full` modes. Partial tables are capped at 50 rows per read and may carry a row rule: `dateRules` (`{ database, table, column, days }`) or `sampleRules` (`{ database, table }`, 50 fixed rows per day).
+
+When a table is outside the range, the call fails with `DATA_DENIED` naming the database, table and rule — do not retry with another database or table name, and do not try to reach the rows through `transfer` or the file exchange: those are rejected for restricted tables by design. Audit entries carry `[LOCK:date|sample|cap]` so you can tell why rows were truncated.
+
 ### Hard limits and quotas
 
 | Item | Value | Notes |

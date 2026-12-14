@@ -572,6 +572,21 @@ export class DbToolService {
     }
   }
 
+  /** 授权面板用：列清单不收窄（行规则的列选择器要能编辑尚未纳入范围的表） */
+  async grantColumns(projectPath: string | undefined, connId: string, table: string, database?: string): Promise<ColumnInfo[]> {
+    const t = assertNonEmpty(table, 'table');
+    const access = this.accessFor(projectPath, connId, false);
+    const adapter = await this.adapterFor(connId, access.mode);
+    try {
+      const result = await adapter.describeTable(t, database);
+      this.audit(access.key, connId, 'grant_columns', t, 'none', false, true);
+      return result;
+    } catch (e) {
+      this.audit(access.key, connId, 'grant_columns', t, 'none', false, false, this.errText(e));
+      throw this.toDriverError(e);
+    }
+  }
+
   async tables(projectPath: string | undefined, connId: string, database?: string): Promise<TableInfo[]> {
     const { key, adapter, scope } = await this.authorize(projectPath, connId, false, database);
     const auditStmt = `TABLES${database ? ` @ ${database}` : ''}`;

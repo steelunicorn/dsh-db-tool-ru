@@ -43,6 +43,12 @@ description: 通过 dsh-db-tool-ru 插件操作 9 种数据库（MySQL、Postgre
 | `NOT_SCALAR` | `format=text` 下结果不是 1 行 × 1 列 | 用 `json`/`csv`，或在 SQL 里聚合成单值 |
 | `EMPTY_RESULT` | 0 行，或文本模式下值为 `NULL`（未传 `allow_empty`） | 确认查询条件；确实允许空就传 `allow_empty: true` |
 
+### 数据范围（数据锁）与 DATA_DENIED
+
+授权可携带 `dataScope`。缺省或 `level: "all"` 表示不限制；`level: "scoped"` 只允许列出的库与表，库与表各有 `partial`/`full` 模式。部分表每次读取最多 50 行，并可带行规则：`dateRules`（`{ database, table, column, days }`）或 `sampleRules`（`{ database, table }`，每天固定 50 行）。
+
+表不在范围内时返回 `DATA_DENIED`，并给出库、表与规则名——不要换个库表名重试，也不要试图用 `transfer` 或文件交换绕过：受限表上的这些操作是有意拒绝的。审计记录带 `[LOCK:date|sample|cap]`，据此可判断行为何被截断。
+
 ### 硬性上限与配额
 
 | 项 | 值 | 说明 |

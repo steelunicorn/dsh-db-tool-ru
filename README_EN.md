@@ -71,6 +71,20 @@ edit the file in your editor
 execute_file(conn_id="<target>", path="fn/pdt_income_storageobject_t.sql")   → commandtag = CREATE FUNCTION
 ```
 
+### Data range
+
+A project grant can be narrowed not only by mode but by data: database → table → rows. The grant stores `dataScope`: absent means unrestricted (legacy grants), `level: "all"` means unrestricted, `level: "scoped"` allows only the listed databases and tables.
+
+| Level | Values | What it allows |
+| --- | --- | --- |
+| Database | `partial` / `full` | `partial` — only the selected tables; `full` — every table in the database |
+| Table | `partial` / `full` | `full` — all rows; `partial` — at most 50 rows per read |
+| Row rule | `date` (column + days) / `sample` (50 random rows) | row filter for browsing and reading |
+
+Row rules are frozen per day: the first day of the window and the random sample are fixed on first access, so repeated browsing within a day returns the same rows. Operations on restricted tables are audited with `[LOCK:date|sample|cap]`. Data transfer and the file exchange are rejected for restricted tables, otherwise the rule could be bypassed by copying.
+
+The range is configured in the right sidebar: grant card → “Data range”. The panel lists only databases and tables the project can currently see, so widening a range after narrowing requires “All data” first.
+
 ### Project-scoped grants (ro / rw)
 
 Grants are stored in three levels (project path → connection → mode) in `grants.json`:

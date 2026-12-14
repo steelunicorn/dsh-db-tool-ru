@@ -1,0 +1,88 @@
+/**
+ * «Область данных（数据锁）» в карточке доступа: разметка, монтирование и сборка payload.
+ *
+ * Контракт (апстрим 1.9.45 + наш форк):
+ *  1) `GrantScopeEditor` живёт в карточке после `GrantDbPicker` и только при выданном доступе (`m ?`);
+ *  2) шапка — `dbt-lockhead` с `aria-expanded`, уровень — двухкнопочный сегмент all/scoped;
+ *  3) сохранение — `PUT /grants` с `dataScope: payload()`, payload отбрасывает базы вне выбора
+ *     и правила без колонки (сервер всё равно нормализует, клиент не шлёт мусор);
+ *  4) ключи `scope*` есть во всех трёх словарях;
+ *  5) стили редактора объявлены в общем массиве.
+ */
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join, dirname } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const src = readFileSync(join(here, '..', '..', 'client', 'client.js'), 'utf8');
+const lines = src.split('\n');
+
+function functionBody(name: string): string[] {
+	const start = lines.findIndex((l) => l.includes('function ' + name + '(props) {'));
+	expect(start).toBeGreaterThan(-1);
+	let end = lines.length;
+	for (let i = start + 1; i < lines.length; i++) if (lines[i] === '\t\t' + '}') {
+		end = i + 1;
+		break;
+	}
+	return lines.slice(start, end);
+}
+
+describe('grant scope editor', () => {
+	const body = functionBody('GrantScopeEditor');
+
+	it('монтируется в карточке после выбора баз и только при доступе', () => {
+		const mount = lines.findIndex((l) => l.includes('React.createElement(GrantScopeEditor, {'));
+		expect(mount).toBeGreaterThan(-1);
+		const picker = lines.findIndex((l) => l.includes('React.createElement(GrantDbPicker, {'));
+		expect(mount).toBeGreaterThan(picker);
+		const mountBlock = lines.slice(mount, mount + 8).join("\n");
+		expect(mountBlock).toContain('grant: grants.find((x) => x.connId === c.id)');
+		expect(mountBlock).toContain('busy: props.busy');
+	});
+
+	it('шапка сворачиваемая, уровень — сегмент all/scoped', () => {
+		const head = lines.findIndex((l) => l.includes('className: "dbt-lockhead"'));
+		expect(head).toBeGreaterThan(-1);
+		expect(body.join("\n")).toContain('"aria-expanded": open');
+		expect(body.join('\n')).toContain('"dbt-seg dbt-seg-scope"');
+		expect(body.join("\n").replace(/\s+/g, " ")).toContain('["all", t("scopeAll")], ["scoped", t("scopeScoped")]');
+		expect(body.join('\n')).toContain('if (!g.mode) return null;');
+	});
+
+	it('payload: level all — без списков; scoped — базы, режимы, таблицы, правила', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('if (level === "all") return { level: "all" };');
+		expect(joined).toContain('const scope = { level: "scoped", databases: dbs.slice() };');
+		expect(joined).toContain('if (dbModes[d] === "full") dm[d] = "full";');
+		expect(joined).toContain('if (arr.length) tt[d] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));');
+		expect(joined).toContain('const dr = dateRules.filter((r) => dbs.includes(r.database) && r.table && r.column);');
+		expect(joined).toContain('const sr = sampleRules.filter((r) => dbs.includes(r.database) && r.table);');
+	});
+
+	it('сохранение — PUT grants с dataScope', () => {
+		expect(body.join('\n')).toContain('body: { projectPath: props.projectPath, connId: g.connId, mode: g.mode, dataScope: payload() }');
+	});
+
+	it('правила: режим таблицы и правило доступны только у выбранной таблицы', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('if (on && modeOf(e0) === "partial") {');
+		expect(joined).toContain('React.createElement("option", { value: "none" }, t("scopeRuleNone"))');
+		expect(joined).toContain('React.createElement("option", { value: "date" }, t("scopeRuleDate"))');
+		expect(joined).toContain('React.createElement("option", { value: "sample" }, t("scopeRuleSample"))');
+	});
+
+	it('ключи scope* есть во всех трёх словарях', () => {
+		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading']) {
+			const hits = lines.filter((l) => l.includes(key + ':')).length;
+			expect(hits, key).toBe(3);
+		}
+	});
+
+	it('стили редактора объявлены', () => {
+		for (const cls of ['.dbt-lock{', '.dbt-lockhead{', '.dbt-locksum{', '.dbt-scope-dbs{', '.dbt-scope-tb{', '.dbt-in-sm{', '.dbt-btn-sm{']) {
+			expect(src, cls).toContain('"' + cls);
+		}
+	});
+});

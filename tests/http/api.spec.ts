@@ -504,6 +504,13 @@ describe('业务路由与确认流程', () => {
     expect((await get(`/api/databases?project=${encodeURIComponent(fx.projectA)}`)).json.code).toBe('INVALID_ARGUMENT');
   });
 
+  it('GET /api/grant-columns：列清单不受范围收窄影响（行规则的列选择器）', async () => {
+    const { fx } = await ensureStarted();
+    const q = `project=${encodeURIComponent(fx.projectA)}&connId=${CONN_ID}&table=users`;
+    expect((await get(`/api/grant-columns?${q}`)).json.data).toHaveLength(1);
+    expect((await get(`/api/grant-columns?project=${encodeURIComponent(fx.projectA)}&connId=${CONN_ID}`)).json.code).toBe('INVALID_ARGUMENT');
+  });
+
   it('GET /api/preview total=1：适配器无 countRows 时响应缺 total（前端退化为无总页数模式）', async () => {
     const { fx } = await ensureStarted();
     const q = `project=${encodeURIComponent(fx.projectA)}&connId=${CONN_ID}`;

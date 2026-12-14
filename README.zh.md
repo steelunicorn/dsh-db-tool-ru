@@ -71,6 +71,20 @@ export_to_file(conn_id="<源>", sql="select pg_get_functiondef(27896227) as d",
 execute_file(conn_id="<目标>", path="fn/pdt_income_storageobject_t.sql")   → commandtag = CREATE FUNCTION
 ```
 
+### 数据范围（数据锁）
+
+项目授权可按数据收紧，而不只按模式：库 → 表 → 行。授权保存 `dataScope`：缺省表示不限制（旧授权沿用），`level: "all"` 表示不限制，`level: "scoped"` 只允许列出的库与表。
+
+| 层级 | 取值 | 允许的内容 |
+| --- | --- | --- |
+| 库 | `partial` / `full` | `partial` 只允许选中的表；`full` 允许该库全部表 |
+| 表 | `partial` / `full` | `full` 全部行；`partial` 每次读取最多 50 行 |
+| 行规则 | `date`（列 + 天数）/ `sample`（随机 50 行） | 浏览与读取时的行过滤 |
+
+行规则按天冻结：日期窗口的首日与随机抽样在首次访问时固定，当天重复浏览返回同一批行。受限表上的操作在审计日志中标记 `[LOCK:date|sample|cap]`。受限表的数据传输与文件交换会被拒绝，否则复制即可绕过规则。
+
+范围在右侧栏设置：授权卡片 →「数据范围」。面板只列出当前项目可见的库表，因此收紧后要放宽需先切「全部数据」。
+
 ### 项目级授权（ro / rw）
 
 授权以「项目路径 → 连接 → 模式」三级存储（`grants.json`）：

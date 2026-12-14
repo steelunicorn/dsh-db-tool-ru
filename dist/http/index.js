@@ -288,6 +288,10 @@ async function route(req, res, service, path, q, opts) {
     if (path === '/api/tables' && req.method === 'GET') {
         return sendOk(res, await service.tables(projectOf(q), required(q, 'connId'), q.get('database') ?? undefined));
     }
+    // 授权面板：列清单不收窄（行规则的列选择器要能编辑尚未纳入范围的表）
+    if (path === '/api/grant-columns' && req.method === 'GET') {
+        return sendOk(res, await service.grantColumns(projectOf(q), required(q, 'connId'), required(q, 'table'), q.get('database') ?? undefined));
+    }
     if (path === '/api/search-tables' && req.method === 'GET') {
         const limit = q.get('limit') !== null ? Number(q.get('limit')) : undefined;
         return sendOk(res, await service.searchTables(projectOf(q), required(q, 'connId'), required(q, 'keyword'), q.get('database') ?? undefined, limit));
