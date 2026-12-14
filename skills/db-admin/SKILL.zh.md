@@ -45,7 +45,7 @@ description: 通过 dsh-db-tool-ru 插件操作 9 种数据库（MySQL、Postgre
 
 ### 数据范围（数据锁）与 DATA_DENIED
 
-授权可携带 `dataScope`。缺省或 `level: "all"` 表示不限制；`level: "scoped"` 只允许列出的库与表，库与表各有 `partial`/`full` 模式。部分表每次读取最多 50 行，并可带行规则：`dateRules`（`{ database, table, column, days }`）或 `sampleRules`（`{ database, table }`，每天固定 50 行）。
+授权可携带 `dataScope`。缺省或 `level: "all"` 表示不限制；`level: "scoped"` 只允许列出的库与表，库与表各有 `partial`/`full` 模式。`dataScope` 是唯一权威来源（`databases` 列表为其镜像）；只带 `databases` 的旧授权按 scoped 处理，其中这些库为 `full` 模式。在 `scoped` 下库列表为空，或「部分」库未勾选任何表时全部不可用；勾选的库默认 `full`。部分表每次读取最多 50 行，并可带行规则：`dateRules`（`{ database, table, column, days }`）或 `sampleRules`（`{ database, table }`，每天固定 50 行）。
 
 表不在范围内时返回 `DATA_DENIED`，并给出库、表与规则名——不要换个库表名重试，也不要试图用 `transfer` 或文件交换绕过：受限表上的这些操作是有意拒绝的。审计记录带 `[LOCK:date|sample|cap]`，据此可判断行为何被截断。
 
@@ -241,8 +241,8 @@ DatabaseManager({ action: "execute_file", conn_id: "dev1", path: "fn/pdt_income_
 
 - 覆盖 SQL Server 2005（9.0）→ 2025（17.0）与 Azure SQL Database；不支持 SQL Server 2000 及更早。方言与元数据只使用 2005+ 通用写法（元数据走 `sys.*` catalog views）。
 - **TDS 版本自动协商，无需用户选择**：客户端固定声明 `7_4`，服务器按自身能力自动降级（2005→`7_2`、2008→`7_3_A`、2008 R2→`7_3_B`、2012+→`7_4`）。这是 [MS-TDS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/773a62b6-ee89-4c02-9e5e-344882630aac) 的 MUST 级规定（客户端声明高于服务器时，服务器**必须**用自己最高版本）。`tdsVersion` 仅作排障覆盖项；**不要**因「老版本」就下调它——那会把「连不上」变成「连上了但行为异常」。
-- **认证**：两种方式——**SQL 登录**（默认，`auth=sql`）与 **NTLM 显式域账号**（`auth=ntlm` + 可选 `domain`）；不支持 Azure AD。NTLM 的域从登录名推导：`LOGX\user` 或 `user@logx.work`（realm `logx.work` → NetBIOS `LOGX`），`domain` 可覆盖；登录名务必写全限定——只写 `user` 会落到本机域，报「login is from an untrusted domain」。**不支持** Windows 集成认证（当前 Windows 账号、SSPI），必须给显式账号密码。注意：本工具**未实现** `IsIntegratedSecurityOnly` 探测，遇到「实例仅允许 Windows 认证」时只会表现为登录失败，不要声称能自动识别该状态。
-- **连接形态**：`sqlserver://user:password@host:port/db`，支持 query 参数 `encrypt` / `trustServerCertificate` / `tdsVersion` / `tlsMinVersion` / `serverName` / `caCert` / `instanceName` / `useUTC` / `auth` / `domain`（参数名大小写不敏感；URL 里 NTLM 登录名写作 `LOGX%5Cuser`）；`auth=sql|ntlm` 决定登录方式，`domain` 覆盖 NTLM 域。命名实例直接写进地址：`host\INSTANCE`（「主机」字段写 `srv\SQL2019`，URL 写 `srv%5CSQL2019`），此时不填端口，`instanceName` 与端口互斥（命名实例改由 SQL Server Browser 解析）。**不接受** ADO.NET 键值连接串（`Server=...;Database=...`）。**常规连接只需主机/端口/账号/密码**；除 `useUTC` / `instanceName` 外，前述加密与证书参数在界面里都收在「高级选项」折叠区（默认收起），属排障用，不要默认要求用户去填。
+- **认证**：两种方式——**SQL 登录**（默认，`auth=sql`）与 **NTLM 显式域账号**（`auth=ntlm` + 可选 `domain`）；不支持 Azure AD。NTLM 的域从登录名推导：`EXAMPLE\user` 或 `user@example.com`（realm `example.com` → NetBIOS `EXAMPLE`），`domain` 可覆盖；登录名务必写全限定——只写 `user` 会落到本机域，报「login is from an untrusted domain」。**不支持** Windows 集成认证（当前 Windows 账号、SSPI），必须给显式账号密码。注意：本工具**未实现** `IsIntegratedSecurityOnly` 探测，遇到「实例仅允许 Windows 认证」时只会表现为登录失败，不要声称能自动识别该状态。
+- **连接形态**：`sqlserver://user:password@host:port/db`，支持 query 参数 `encrypt` / `trustServerCertificate` / `tdsVersion` / `tlsMinVersion` / `serverName` / `caCert` / `instanceName` / `useUTC` / `auth` / `domain`（参数名大小写不敏感；URL 里 NTLM 登录名写作 `EXAMPLE%5Cuser`）；`auth=sql|ntlm` 决定登录方式，`domain` 覆盖 NTLM 域。命名实例直接写进地址：`host\INSTANCE`（「主机」字段写 `host.example.net\INSTANCE`，URL 写 `host.example.net%5CINSTANCE`），此时不填端口，`instanceName` 与端口互斥（命名实例改由 SQL Server Browser 解析）。**不接受** ADO.NET 键值连接串（`Server=...;Database=...`）。**常规连接只需主机/端口/账号/密码**；除 `useUTC` / `instanceName` 外，前述加密与证书参数在界面里都收在「高级选项」折叠区（默认收起），属排障用，不要默认要求用户去填。
 - **默认与覆盖**：`encrypt=auto`（新建连接默认）+ `trustServerCertificate=false` + `tdsVersion=7_4` + `useUTC=true`。URL query 与分字段表单**同口径**，两处都能覆盖上述各项；非法取值直接报错，不静默回退。
 - **`encrypt=auto` 的语义（默认策略，勿按「必须手动开加密」描述）**：先不带加密建连；若服务器**强制加密**（`EENCRYPT` / 「服务器要求加密连接」，如 `Force Encryption=Yes` 或 Azure SQL），自动以 `encrypt=true` + `trustServerCertificate=true` **重试一次**。边界严格：**仅重试一次**；**仅针对「服务器强制加密」这一种原因**（证书类、协议版本类、登录失败等一律不重试）；**显式指定 `encrypt`（`true`/`false`/`strict`）时不做任何重试**。**`auto` 不等于「自动加密」**：在未强制加密的服务器上它等价于 `encrypt=false`，即明文传输——见下条风险说明。
 

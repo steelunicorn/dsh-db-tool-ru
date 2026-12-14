@@ -436,24 +436,24 @@ describe('5 NTLM 认证：表单控件、提交与回填', () => {
 	}
 
 	it('NTLM + 域 → 提交 auth=ntlm 与 domain；域留空则不发 domain（服务端从登录名推导）', async () => {
-		const withDomain = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'LOGX\\u', password: 'p', auth: 'ntlm', domain: 'LOGX' });
+		const withDomain = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'EXAMPLE\\u', password: 'p', auth: 'ntlm', domain: 'EXAMPLE' });
 		expect(withDomain.fields.auth).toBe('ntlm');
-		expect(withDomain.fields.domain).toBe('LOGX');
-		const noDomain = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'LOGX\\u', password: 'p', auth: 'ntlm' });
+		expect(withDomain.fields.domain).toBe('EXAMPLE');
+		const noDomain = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'EXAMPLE\\u', password: 'p', auth: 'ntlm' });
 		expect(noDomain.fields.auth).toBe('ntlm');
 		expect('domain' in noDomain.fields).toBe(false);
 	});
 
 	it('SQL 登录不提交 auth/domain（服务端缺省即 sql，少发键避免旧配置漂移）', async () => {
-		const body = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'sa', password: 'p', auth: 'sql', domain: 'LOGX' });
+		const body = await submittedOf({ ...T.EMPTY_FORM, kind: 'sqlserver', mode: 'fields', host: 'h', user: 'sa', password: 'p', auth: 'sql', domain: 'EXAMPLE' });
 		expect('auth' in body.fields).toBe(false);
 		expect('domain' in body.fields).toBe(false);
 	});
 
 	it('buildEditForm 回填：auth 只认 ntlm，其余一律 sql；域原样还原', () => {
-		const ntlm = T.buildEditForm({ id: 'a', kind: 'sqlserver', auth: 'ntlm', domain: 'LOGX' });
+		const ntlm = T.buildEditForm({ id: 'a', kind: 'sqlserver', auth: 'ntlm', domain: 'EXAMPLE' });
 		expect(ntlm.auth).toBe('ntlm');
-		expect(ntlm.domain).toBe('LOGX');
+		expect(ntlm.domain).toBe('EXAMPLE');
 		expect(T.buildEditForm({ id: 'a', kind: 'sqlserver' }).auth).toBe('sql');
 		expect(T.buildEditForm({ id: 'a', kind: 'sqlserver' }).domain).toBe('');
 		expect(T.buildEditForm({ id: 'a', kind: 'sqlserver', auth: 'bogus' }).auth).toBe('sql');

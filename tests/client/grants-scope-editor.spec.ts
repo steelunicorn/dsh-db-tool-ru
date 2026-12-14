@@ -1,13 +1,14 @@
 /**
  * «Область данных（数据锁）» в карточке доступа: разметка, монтирование и сборка payload.
  *
- * Контракт (апстрим 1.9.45 + наш форк):
- *  1) `GrantScopeEditor` живёт в карточке после `GrantDbPicker` и только при выданном доступе (`m ?`);
+ * Контракт (объединённый блок выдачи и области данных):
+ *  1) `GrantScopeEditor` живёт в карточке сама по себе (отдельного `GrantDbPicker` нет) и только при выданном доступе (`m ?`);
  *  2) шапка — `dbt-lockhead` с `aria-expanded`, уровень — двухкнопочный сегмент all/scoped;
- *  3) сохранение — `PUT /grants` с `dataScope: payload()`, payload отбрасывает базы вне выбора
+ *  3) фильтр, «Выбрать все» / «Снять все» и счётчик входят в блок области данных;
+ *  4) сохранение — `PUT /grants` с `dataScope: payload()`, payload отбрасывает базы вне выбора
  *     и правила без колонки (сервер всё равно нормализует, клиент не шлёт мусор);
- *  4) ключи `scope*` есть во всех трёх словарях;
- *  5) стили редактора объявлены в общем массиве.
+ *  5) ключи `scope*` есть во всех трёх словарях;
+ *  6) стили редактора объявлены в общем массиве.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -32,11 +33,10 @@ function functionBody(name: string): string[] {
 describe('grant scope editor', () => {
 	const body = functionBody('GrantScopeEditor');
 
-	it('монтируется в карточке после выбора баз и только при доступе', () => {
+	it('монтируется в карточке и только при доступе; отдельного списка баз нет', () => {
 		const mount = lines.findIndex((l) => l.includes('React.createElement(GrantScopeEditor, {'));
 		expect(mount).toBeGreaterThan(-1);
-		const picker = lines.findIndex((l) => l.includes('React.createElement(GrantDbPicker, {'));
-		expect(mount).toBeGreaterThan(picker);
+		expect(src).not.toContain('React.createElement(GrantDbPicker, {');
 		const mountBlock = lines.slice(mount, mount + 8).join("\n");
 		expect(mountBlock).toContain('grant: grants.find((x) => x.connId === c.id)');
 		expect(mountBlock).toContain('busy: props.busy');
@@ -55,10 +55,27 @@ describe('grant scope editor', () => {
 		const joined = body.join('\n');
 		expect(joined).toContain('if (level === "all") return { level: "all" };');
 		expect(joined).toContain('const scope = { level: "scoped", databases: dbs.slice() };');
-		expect(joined).toContain('if (dbModes[d] === "full") dm[d] = "full";');
+		expect(joined).toContain('if (dbModes[d] === "partial") dm[d] = "partial";');
 		expect(joined).toContain('if (arr.length) tt[d] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));');
 		expect(joined).toContain('const dr = dateRules.filter((r) => dbs.includes(r.database) && r.table && r.column);');
 		expect(joined).toContain('const sr = sampleRules.filter((r) => dbs.includes(r.database) && r.table);');
+	});
+
+	it('фильтр и кнопки выбора работают по видимому списку', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('className: "dbt-scope-filter"');
+		expect(joined).toContain('t("grantDbFilter")');
+		expect(joined).toContain('t("grantDbSelectAll")');
+		expect(joined).toContain('t("grantDbClearAll")');
+		expect(joined).toContain('const list = needle === "" ? source : source.filter((d) => d.toLowerCase().includes(needle));');
+		expect(joined).toContain('for (const d of list) toggleDb(d, on);');
+	});
+
+	it('дефолт для отмеченной базы — Полностью, селектор виден только у отмеченной', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('value: dbModes[db] === "partial" ? "partial" : "full"');
+		expect(joined).toContain('if (on) {');
+		expect(joined).toContain('React.createElement("option", { value: "full" }, t("scopeFull"))');
 	});
 
 	it('сохранение — PUT grants с dataScope', () => {

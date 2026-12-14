@@ -137,7 +137,7 @@ export class GrantStore {
   /**
    * 授权或改授权（同连接重复授权视为更新模式）。键在入口归一化，调用方传原始路径亦可。
    * databases 为 undefined 表示「保持既有库白名单不变」；数组表示覆盖（空数组 = 禁止全部库）。
-   * dataScope 为 undefined 表示「保持既有数据锁不变」；'all' 与缺省形态落盘为无字段。
+   * 重新授权即整体替换：databases 与 dataScope 都缺省时清掉旧值；level 'all' 与缺省形态落盘为无字段。
    * schemaCapable：连接是否具备独立 schema 层（pg/gaussdb/sqlserver），透传给归一校验。
    */
   grant(projectKey: string, connId: string, mode: AccessMode, options?: { databases?: string[]; dataScope?: unknown; schemaCapable?: boolean }): void {
@@ -148,23 +148,26 @@ export class GrantStore {
     const databases = options?.databases;
     const dataScope = options?.dataScope;
     const normalized = databases === undefined ? undefined : normalizeDatabases(databases);
-    let scope: DataScope | undefined = existing?.dataScope;
+    // 重新授权即整体替换：dataScope 缺省时清掉旧的（历史语义＝无边界的授权）
+    let scope: DataScope | undefined;
     if (dataScope !== undefined) {
       const parsed = normalizeDataScope(dataScope, options?.schemaCapable);
       scope = parsed.level === 'scoped' ? parsed : undefined;
     }
+    // databases 是 dataScope 的镜像：新接口只发 dataScope，旧读者的库级检查继续生效；
+    // 两者都缺省＝不限制库（删掉旧镜像，避免上一次的收窄残留）
+    // level all 只表示不限库（不落 databases），scoped 才落清单（空清单＝一个库都不允许）
+    const nextDatabases = dataScope !== undefined ? (scope === undefined ? undefined : scope.databases) : normalized;
     if (existing) {
       existing.mode = mode;
       existing.grantedAt = new Date().toISOString();
-      if (databases !== undefined) {
-        if (normalized) existing.databases = normalized;
-        else delete existing.databases;
-      }
+      if (nextDatabases !== undefined) existing.databases = nextDatabases;
+      else delete existing.databases;
       if (scope !== undefined) existing.dataScope = scope;
       else delete existing.dataScope;
     } else {
       const entry: GrantEntry = { connId, mode, grantedAt: new Date().toISOString() };
-      if (normalized) entry.databases = normalized;
+      if (nextDatabases !== undefined) entry.databases = nextDatabases;
       if (scope !== undefined) entry.dataScope = scope;
       list.push(entry);
     }

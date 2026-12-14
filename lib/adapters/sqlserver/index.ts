@@ -498,7 +498,7 @@ function splitHostInstance(value: string): { host: string; instance?: string } {
   const instance = text.slice(at + 1).trim();
   if (!host || !instance) {
     throw new Error(
-      `sqlserver connection host has an invalid instance form: ${JSON.stringify(value)} (expected host\\instance, for example srv-mssql-dev\\SQL2019)`,
+      `sqlserver connection host has an invalid instance form: ${JSON.stringify(value)} (expected host\\instance, for example host.example.net\\INSTANCE)`,
     );
   }
   return { host, instance };
@@ -525,8 +525,8 @@ function encodeUrlHostInstance(raw: string): string {
 
 /**
  * NTLM 登录名解析：DOMAIN\user 与 user@domain 两种写法（DBeaver 同款），
- * 域可被显式 domain 参数覆盖。域必须是 NetBIOS 形式（LOGX），不是 UPN realm
- * （LOGX.WORK）—— tedious 的 NTLM 包按 NetBIOS 域算 MD4，传 UPN 域名会得到
+ * 域可被显式 domain 参数覆盖。域必须是 NetBIOS 形式（EXAMPLE），不是 UPN realm
+ * （EXAMPLE.COM）—— tedious 的 NTLM 包按 NetBIOS 域算 MD4，传 UPN 域名会得到
  * ELOGIN「login is from an untrusted domain」。
  */
 function parseNtlmLogin(login: string, explicitDomain: unknown): { user: string; domain: string } {
@@ -548,12 +548,12 @@ function parseNtlmLogin(login: string, explicitDomain: unknown): { user: string;
   if (override !== '') domain = override;
   if (user === '') {
     throw new Error(
-      'sqlserver NTLM authentication is missing the user name: use DOMAIN\\user or user@domain (for example LOGX\\aleksandr)',
+      'sqlserver NTLM authentication is missing the user name: use DOMAIN\\user or user@domain (for example EXAMPLE\\user)',
     );
   }
   if (domain === '') {
     throw new Error(
-      'sqlserver NTLM authentication requires a domain: use DOMAIN\\user or user@domain (for example LOGX\\aleksandr), or set the domain parameter',
+      'sqlserver NTLM authentication requires a domain: use DOMAIN\\user or user@domain (for example EXAMPLE\\user), or set the domain parameter',
     );
   }
   return { user, domain: domain.toUpperCase() };
@@ -596,7 +596,7 @@ function poolConfig(conn: ResolvedConnection): Record<string, unknown> {
     } catch {
       // 脱敏：错误消息会进 audit.jsonl 与模型上下文，绝不回显 userinfo 明文密码
       throw new Error(
-        `sqlserver connection URL cannot be parsed: ${redactUrl(conn.url)} (expected form: sqlserver://user:pass@host:1433/db?encrypt=true; check that the port is within 1-65535 and that there are no stray characters; for a named instance write host\\instance, e.g. sqlserver://user:pass@srv-mssql-dev%5CSQL2019/db, or use the ?instanceName=<name> parameter)`,
+        `sqlserver connection URL cannot be parsed: ${redactUrl(conn.url)} (expected form: sqlserver://user:pass@host:1433/db?encrypt=true; check that the port is within 1-65535 and that there are no stray characters; for a named instance write host\\instance, e.g. sqlserver://user:pass@host.example.net%5CINSTANCE/db, or use the ?instanceName=<name> parameter)`,
       );
     }
     if (!u.hostname) throw new Error('sqlserver connection URL is missing a host name (expected form: sqlserver://user:pass@host:1433/db)');
@@ -941,7 +941,7 @@ const EREQUEST_HINTS: Record<number, string> = {
   47072:
     'the minimum TLS version required by Azure SQL is not met: raise the client TLS version to 1.2 or later (do not lower tlsMinVersion and do not disable certificate validation — this error is triggered only by too low a version)',
   18456:
-    'the login failed: wrong user name or password, the account is locked/disabled, or the login is not allowed from this host (SQL Server error 18456); with NTLM the domain must be the NetBIOS name (for example LOGX), not a UPN realm (LOGX.WORK), and the login must be written DOMAIN\\user',
+    'the login failed: wrong user name or password, the account is locked/disabled, or the login is not allowed from this host (SQL Server error 18456); with NTLM the domain must be the NetBIOS name (for example EXAMPLE), not a UPN realm (EXAMPLE.COM), and the login must be written DOMAIN\\user',
 };
 
 /** 已知错误号对应的补充诊断（未收录返回 undefined，保持原有通用文案） */
@@ -978,7 +978,7 @@ const HINT_BY_TEXT: { num: number; re: RegExp }[] = [
   // "Login failed with invalid TLS version"（Azure 最低 TLS 门槛）
   { num: 47072, re: /invalid TLS version/i },
   // "Login failed. The login is from an untrusted domain and cannot be used with Windows authentication"
-  // —— NTLM 下几乎总是域写成了 UPN realm（LOGX.WORK）或域账号格式不对，最能救人的一条
+  // —— NTLM 下几乎总是域写成了 UPN realm（EXAMPLE.COM）或域账号格式不对，最能救人的一条
   { num: 18456, re: /login is from an untrusted domain/i },
   // "Login failed for user 'x'." —— 账号/密码/状态/来源主机被拒的通用登录失败
   { num: 18456, re: /login failed for user/i },

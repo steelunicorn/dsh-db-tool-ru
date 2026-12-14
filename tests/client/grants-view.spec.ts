@@ -7,7 +7,7 @@
  *  1) `grantCard` 渲染 `.dbt-conncard`，`borderColor` 取 `MODE_TONES[m]`；
  *  2) 卡头依次是 kind 胶囊、名称（可收缩）、模式徽标；名称列 flex + minWidth: 0；
  *  3) ro/rw 分段是卡片内独立一块（不是卡头的兄弟行），排在卡头之后；
- *  4) 库白名单（`GrantDbPicker`）在分段之后，且仅在已授权时渲染；
+ *  4) 范围编辑器（`GrantScopeEditor`，含库清单）在分段之后，且仅在已授权时渲染；
  *  5) 网格用 `groupByKind` + `.dbt-conncards`，卡片按 `list.map(grantCard)` 展开。
  */
 import { describe, expect, it } from 'vitest';
@@ -48,7 +48,7 @@ describe('项目授权：卡片网格 + 三态着色', () => {
 	const cardText = card.join('\n');
 	const headIdx = card.findIndex((l) => l.includes('className: "dbt-conncard-head"'));
 	const segIdx = card.findIndex((l) => l.includes('className: "dbt-seg'));
-	const dbIdx = card.findIndex((l) => l.includes('React.createElement(GrantDbPicker'));
+	const dbIdx = card.findIndex((l) => l.includes('React.createElement(GrantScopeEditor'));
 
 	it('卡片按模式着色，卡头含 kind 胶囊、名称与模式徽标', () => {
 		expect(cardText).toContain('className: "dbt-conncard"');
@@ -67,13 +67,13 @@ describe('项目授权：卡片网格 + 三态着色', () => {
 		expect(nameLine).not.toContain('whiteSpace: "nowrap"');
 	});
 
-	it('ro/rw 分段排在卡头之后，库白名单在分段之后', () => {
+	it('ro/rw 分段排在卡头之后，范围编辑器在分段之后', () => {
 		expect(segIdx).toBeGreaterThan(headIdx);
 		expect(dbIdx).toBeGreaterThan(segIdx);
 	});
 
-	it('库白名单仅在已授权时渲染', () => {
-		expect(card[dbIdx]!.trimStart().startsWith('m ? React.createElement(GrantDbPicker')).toBe(true);
+	it('范围编辑器仅在已授权时渲染', () => {
+		expect(card[dbIdx]!.trimStart().startsWith('m ? React.createElement(GrantScopeEditor')).toBe(true);
 	});
 
 	it('网格按类型分组，卡片走 list.map(grantCard)', () => {
@@ -106,76 +106,48 @@ describe('项目授权：卡片网格 + 三态着色', () => {
 	});
 });
 
-describe('库白名单选择器：折叠列表 + 勾选', () => {
-	const picker = functionBody('GrantDbPicker');
-	const text = picker.join('\n');
+describe('库白名单已并入编辑器：旧选择器移除', () => {
+	const scope = functionBody('GrantScopeEditor');
+	const text = scope.join('\n');
+	const view = functionBody('GrantsView');
 
-	it('折叠头带 aria-expanded，展开时才拉库列表', () => {
-		expect(text).toContain('"aria-expanded": open');
-		expect(text).toContain('api("grant-databases" + qs({ project: props.projectPath, connId: g.connId })');
-		expect(text).toContain('if (!props.projectPath) { setErr(t("needProjectPath")); return; }');
-		expect(text).toContain('if (next && list === null && !sqlite) load();');
+	it('卡片不再渲染旧选择器，新编辑器承担库清单', () => {
+		expect(src).not.toContain('function GrantDbPicker(');
+		expect(src).not.toContain('React.createElement(GrantDbPicker');
+		expect(view.join('\n')).toContain('React.createElement(GrantScopeEditor, {');
 	});
 
-	it('列表用 checkbox 勾选，并区分全选/全不选', () => {
-		expect(text).toContain('type: "checkbox"');
-		expect(text).toContain('onClick: () => setAll(true)');
-		expect(text).toContain('onClick: () => setAll(false)');
-	});
-
-	it('勾选即保存：防抖后 PUT 显式库清单，不再有「保存」按钮', () => {
-		expect(text).toContain('async function flush() {');
-		expect(text).toContain('body: { projectPath: props.projectPath, connId: g.connId, mode: g.mode, databases: next }');
-		expect(text).toContain('}, 250);');
-		expect(text).toContain('setSaveErr(String((e && e.message) || e));');
-		expect(text).not.toContain('grantDbSaveBtn');
-		expect(text).not.toContain('commit()');
-	});
-
-	it('空清单＝一个库都不允许（不再是「全部库」）', () => {
-		expect(text).toContain('const savedList = Array.isArray(g.databases) ? g.databases.map(String) : null;');
-		expect(text).toContain('schedule(on ? candidates.slice() : []);');
-		expect(text).toContain('t("grantDbNoneSelected")');
-		expect(text).toContain('t("grantDbEmptySel")');
-		expect(text).not.toContain('chosen.length === candidates.length ? [] : chosen');
-	});
-
-	it('sqlite 单文件库不显示库级限制', () => {
-		expect(text).toContain('(props.conn && props.conn.kind) === "sqlite"');
-		expect(text).toContain('t("grantDbSqlite")');
-	});
-});
-
-describe('库白名单选择器：按库名过滤', () => {
-	const picker = functionBody('GrantDbPicker');
-	const text = picker.join('\n');
-	const inputIdx = picker.findIndex((l) => l.includes('placeholder: t("grantDbFilter")'));
-	const typeIdx = picker.findIndex((l) => l.includes('type: "search"'));
-	const allIdx = picker.findIndex((l) => l.includes('onClick: () => setAll(true)'));
-
-	it('过滤框排在「全选/全不选」左侧，并带无障碍标签', () => {
-		expect(inputIdx).toBeGreaterThan(-1);
-		expect(typeIdx).toBeGreaterThan(-1);
-		expect(allIdx).toBeGreaterThan(-1);
-		expect(typeIdx).toBeLessThan(allIdx);
-		expect(picker[typeIdx + 1]).toContain('className: "dbt-dbfilter"');
+	it('编辑器保留库名过滤与批量选择，且按钮在过滤框右侧', () => {
+		const iInput = scope.findIndex((l) => l.includes('placeholder: t("grantDbFilter")'));
+		const iAll = scope.findIndex((l) => l.includes('t("grantDbSelectAll")'));
+		const iClear = scope.findIndex((l) => l.includes('t("grantDbClearAll")'));
+		expect(iInput).toBeGreaterThan(-1);
+		expect(iAll).toBeGreaterThan(iInput);
+		expect(iClear).toBeGreaterThan(iInput);
 		expect(text).toContain('"aria-label": t("grantDbFilter")');
 	});
 
-	it('过滤只收窄可见列表，候选集不变（保存语义不受影响）', () => {
-		expect(text).toContain('const visible = needle === "" ? candidates : candidates.filter((n) => n.toLowerCase().includes(needle));');
-		expect(text).toContain('visible.map((name) => React.createElement(');
-		expect(text).toContain('schedule(on ? candidates.slice() : []);');
+	it('过滤只收窄可见列表，候选集不变', () => {
+		expect(text).toContain('const source = allDbs || dbs;');
+		expect(text).toContain('const list = needle === "" ? source : source.filter((d) => d.toLowerCase().includes(needle));');
+		expect(text).toContain('function selectVisible(on) {');
+		expect(text).toContain('for (const d of list) toggleDb(d, on);');
+		expect(text).toContain('t("grantDbFilterCount", { shown: dbs.length, total: source.length })');
 	});
 
-	it('有过滤词时全选/全不选只作用于可见子集', () => {
-		expect(text).toContain('if (needle === "") {');
-		expect(text).toContain('shown.has(n.toLowerCase()) || keep.has(n.toLowerCase())');
-		expect(text).toContain('keep.has(n.toLowerCase()) && !shown.has(n.toLowerCase())');
+	it('库的行内有模式选择器，且只在勾选后显示', () => {
+		const rowsAt = scope.findIndex((l) => l.includes('const dbRows = list.map((db) => {') || l.includes('const dbRows'));
+		expect(rowsAt).toBeGreaterThan(-1);
+		const rowsText = scope.slice(rowsAt).join('\n');
+		expect(rowsText).toContain('if (on) {');
+		expect(rowsText).toContain('t("scopeDbMode", { db })');
+		expect(rowsText).toContain('t("scopeFull")');
+		expect(rowsText).toContain('t("scopePartial")');
 	});
 
-	it('无匹配与命中计数都有提示，避免看起来像空列表', () => {
-		expect(text).toContain('t("grantDbFilterNone")');
-		expect(text).toContain('t("grantDbFilterCount", { shown: visible.length, total: candidates.length })');
+	it('смена режима сохраняет область и legacy-список баз', () => {
+		const viewText = view.join('\n');
+		expect(viewText).toContain('...(existing.dataScope ? { dataScope: existing.dataScope } : {}),');
+		expect(viewText).toContain('...(existing.databases !== undefined ? { databases: existing.databases } : {}),');
 	});
 });

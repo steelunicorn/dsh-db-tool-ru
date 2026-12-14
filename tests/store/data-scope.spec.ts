@@ -9,7 +9,11 @@ import {
   extractSqlTargets,
   normalizeDataScope,
   schemaFromLocator,
+  scopeAllowsDatabase,
   scopeAllowsTable,
+  scopeDeniedReason,
+  scopeFromGrant,
+  scopeSummary,
   statementScopeViolation,
   tableDataMode,
   tableLockKind,
@@ -17,11 +21,17 @@ import {
   type DataScope,
 } from '../../lib/store/data-scope.js';
 
-const scoped = (over: Partial<DataScope> = {}): DataScope => ({
-  level: 'scoped',
-  databases: ['db1', 'mydb', 'main'],
-  ...over,
-});
+/**
+ * Хелпер «суженный грант»: по умолчанию все перечисленные базы помечаются partial —
+ * так проверяются именно белые списки. Прод-дефолт обратный (отмеченная база = full),
+ * он покрыт отдельными кейсами ниже.
+ */
+const scoped = (over: Partial<DataScope> = {}): DataScope => {
+  const databases = over.databases ?? ['db1', 'mydb', 'main'];
+  const databaseModes =
+    over.databaseModes ?? Object.fromEntries(databases.map((db) => [db, 'partial' as const]));
+  return { level: 'scoped', databases, databaseModes, ...over };
+};
 
 describe('normalizeDataScope', () => {
   it('all 级别丢弃其余字段', () => {
@@ -179,11 +189,15 @@ describe('scopeAllowsTable / tableDataMode / tableLockMark', () => {
     expect(tableLockMark(undefined, 'db1', undefined, 't')).toBeUndefined();
   });
 
-  it('表白名单缺省=整库可见；配置后按列（两层 kind，schema 传 undefined）', () => {
+  it('partial-база без списка таблиц закрыта целиком; full-база видит всё', () => {
     const s = scoped({ tables: { db1: [{ name: 'users' }] } });
     expect(scopeAllowsTable(s, 'db1', undefined, 'users')).toBe(true);
     expect(scopeAllowsTable(s, 'db1', undefined, 'orders')).toBe(false);
-    expect(scopeAllowsTable(s, 'mydb', undefined, 'anything')).toBe(true); // mydb 无表清单=整库
+    // mydb помечена partial хелпером и списка нет → ничего не видно
+    expect(scopeAllowsTable(s, 'mydb', undefined, 'anything')).toBe(false);
+    // отмеченная база по умолчанию full (прод-дефолт): любая таблица видна
+    const full = scoped({ databaseModes: { mydb: 'full' } });
+    expect(scopeAllowsTable(full, 'mydb', undefined, 'anything')).toBe(true);
   });
 
   it('schema 键 nearest-wins：schema 键优先于库键，未覆盖 schema 回退库键', () => {
@@ -240,6 +254,60 @@ describe('scopeAllowsTable / tableDataMode / tableLockMark', () => {
     expect(tableLockKind(s, 'db1', 'orders')).toBe('date');
     expect(tableLockKind(s, 'db1', 'logs')).toBe('sample');
     expect(tableLockKind(s, 'db1', 'users')).toBeUndefined();
+  });
+});
+
+describe('scopeFromGrant — единый источник истины', () => {
+  it('dataScope важнее databases (databases 只是镜像)', () => {
+    const scope = scopeFromGrant({
+      databases: ['legacy'],
+      dataScope: { level: 'scoped', databases: ['fresh'], databaseModes: { fresh: 'partial' } },
+    });
+    expect(scope?.databases).toEqual(['fresh']);
+    expect(scope?.databaseModes?.['fresh']).toBe('partial');
+  });
+
+  it('старый грант без dataScope читается как scoped с полным доступом к отмеченным базам', () => {
+    const scope = scopeFromGrant({ databases: ['mdm', 'postgres'] });
+    expect(scope?.level).toBe('scoped');
+    expect(scope?.databases).toEqual(['mdm', 'postgres']);
+    expect(scopeAllowsTable(scope, 'mdm', undefined, 'anything')).toBe(true);
+    expect(scopeAllowsDatabase(scope, 'rosinka')).toBe(false);
+  });
+
+  it('пустой массив databases = ничего не разрешено, отсутствие обоих = все данные', () => {
+    const empty = scopeFromGrant({ databases: [] });
+    expect(empty?.level).toBe('scoped');
+    expect(scopeAllowsDatabase(empty, 'mdm')).toBe(false);
+    expect(scopeFromGrant({})).toBeUndefined();
+  });
+
+  it('отмеченная база по умолчанию полностью доступна', () => {
+    const scope: DataScope = { level: 'scoped', databases: ['db1'] };
+    expect(scopeAllowsTable(scope, 'db1', undefined, 'any_table')).toBe(true);
+    expect(tableDataMode(scope, 'db1', undefined, 'any_table')).toBe('full');
+  });
+
+  it('partial-база с пустым списком объектов закрыта', () => {
+    const scope: DataScope = { level: 'scoped', databases: ['db1'], databaseModes: { db1: 'partial' } };
+    expect(scopeAllowsTable(scope, 'db1', undefined, 'any_table')).toBe(false);
+    const withEmpty: DataScope = { ...scope, tables: { db1: [] } };
+    expect(scopeAllowsTable(withEmpty, 'db1', undefined, 'any_table')).toBe(false);
+  });
+
+  it('единый текст отказа: одинаков для базы, таблицы и коллекции + сводка области', () => {
+    const scope: DataScope = {
+      level: 'scoped',
+      databases: ['db1', 'db2'],
+      tables: { db1: [{ name: 't1' }, { name: 't2', mode: 'full' }] },
+    };
+    expect(scopeSummary(scope)).toBe('2 databases, 2 tables');
+    expect(scopeSummary({ level: 'all', databases: [] })).toBe('all data');
+    expect(scopeDeniedReason(scope, 'database', 'hidden')).toBe(
+      'Data scope: database "hidden" is outside the range allowed for the current project (data scope: 2 databases, 2 tables)',
+    );
+    expect(scopeDeniedReason(scope, 'table', 't3')).toContain('table "t3" is outside the range');
+    expect(scopeDeniedReason(scope, 'collection', 'db1.c1')).toContain('collection "db1.c1" is outside the range');
   });
 });
 
@@ -391,7 +459,7 @@ describe('statementScopeViolation', () => {
   });
 
   it('pg：schema.table 按 schema 键判定；定位串提供路由 schema', () => {
-    const pg: DataScope = { level: 'scoped', databases: ['mydb'], tables: { mydb: [{ name: 'public_users' }], 'mydb.public': [{ name: 'open_t', mode: 'full' }] } };
+    const pg: DataScope = { level: 'scoped', databases: ['mydb'], databaseModes: { mydb: 'partial' }, tables: { mydb: [{ name: 'public_users' }], 'mydb.public': [{ name: 'open_t', mode: 'full' }] } };
     // public.open_t 命中 schema 键（full）→ 读取放行
     expect(statementScopeViolation('postgresql', pg, 'SELECT * FROM public.open_t', 'mydb.public', 'mydb')).toBeUndefined();
     // public.public_users 不在 public schema 键（nearest-wins）→ 范围外
@@ -405,18 +473,23 @@ describe('statementScopeViolation', () => {
 
   it('sqlserver：schema.table 表在路由库；3 段首段才是库；定位串拆库对齐适配器', () => {
     // 存量形态（仅库键）：schema 名不参与判定，dbo_users 在 db 键内可见
-    const ss: DataScope = { level: 'scoped', databases: ['db1'], tables: { db1: [{ name: 'dbo_users' }] } };
+    const ss: DataScope = { level: 'scoped', databases: ['db1'], databaseModes: { db1: 'partial' }, tables: { db1: [{ name: 'dbo_users' }] } };
     expect(statementScopeViolation('sqlserver', ss, 'SELECT * FROM [dbo].[dbo_users]', undefined, 'db1')).toMatch(/data browsing/);
     expect(statementScopeViolation('sqlserver', ss, 'SELECT * FROM db1.dbo.dbo_users', undefined, 'db1')).toMatch(/data browsing/);
     expect(statementScopeViolation('sqlserver', ss, 'SELECT * FROM db1.dbo.hidden', undefined, 'db1')).toContain('hidden');
     // 浏览定位串 "db1.dbo" 现在正确拆出库（此前整串当库名恒拒）；schema 键 nearest-wins
-    const ssKey: DataScope = { level: 'scoped', databases: ['db1'], tables: { 'db1.dbo': [{ name: 'open_t', mode: 'full' }] } };
+    const ssKey: DataScope = { level: 'scoped', databases: ['db1'], databaseModes: { db1: 'partial' }, tables: { 'db1.dbo': [{ name: 'open_t', mode: 'full' }] } };
     expect(statementScopeViolation('sqlserver', ssKey, 'SELECT * FROM dbo.open_t', 'db1.dbo', 'db1')).toBeUndefined();
     expect(statementScopeViolation('sqlserver', ssKey, 'SELECT * FROM dbo.hidden', 'db1.dbo', 'db1')).toContain('hidden');
   });
 
   it('oracle：owner.table 按 owner 白名单判', () => {
-    const ora: DataScope = { level: 'scoped', databases: ['SCOTT'] };
+    const ora: DataScope = {
+      level: 'scoped',
+      databases: ['SCOTT'],
+      databaseModes: { SCOTT: 'partial' },
+      tables: { SCOTT: [{ name: 'emp' }] },
+    };
     expect(statementScopeViolation('oracle', ora, 'SELECT * FROM SCOTT.emp', undefined, 'SCOTT')).toMatch(/data browsing/);
     expect(statementScopeViolation('oracle', ora, 'UPDATE SCOTT.emp SET a = 1 WHERE id = 1', undefined, 'SCOTT')).toBeUndefined();
     expect(statementScopeViolation('oracle', ora, 'SELECT * FROM SYS.user$', undefined, 'SCOTT')).toContain('SYS.user$');
@@ -451,7 +524,7 @@ describe('statementScopeViolation', () => {
   });
 
   it('Mongo：范围集合读取走浏览（cap）或拒绝（规则）；写命令放行；聚合/枚举/管理命令 fail-closed', () => {
-    const m: DataScope = { level: 'scoped', databases: ['shop'], tables: { shop: [{ name: 'users' }] } };
+    const m: DataScope = { level: 'scoped', databases: ['shop'], databaseModes: { shop: 'partial' }, tables: { shop: [{ name: 'users' }] } };
     // cap 集合读取命令（find 带 limit/skip 可整表枚举）→ 引导数据浏览
     expect(statementScopeViolation('mongodb', m, '{"find":"users","filter":{}}', 'shop', 'shop')).toMatch(/data browsing/);
     expect(statementScopeViolation('mongodb', m, '{"find":"users","filter":{},"limit":0,"skip":100}', 'shop', 'shop')).toMatch(/data browsing/);

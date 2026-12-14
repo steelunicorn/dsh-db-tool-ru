@@ -73,7 +73,7 @@ execute_file(conn_id="<target>", path="fn/pdt_income_storageobject_t.sql")   →
 
 ### Data range
 
-A project grant can be narrowed not only by mode but by data: database → table → rows. The grant stores `dataScope`: absent means unrestricted (legacy grants), `level: "all"` means unrestricted, `level: "scoped"` allows only the listed databases and tables.
+A project grant can be narrowed not only by mode but by data: database → table → rows. The grant stores `dataScope`: absent means unrestricted (legacy grants), `level: "all"` means unrestricted, `level: "scoped"` allows only the listed databases and tables. `dataScope` is the single source of truth; `databases` is written as its mirror for older builds and routes. A legacy grant without `dataScope` but with a non-empty `databases` opens as "Scoped" with full access to the marked databases; in "Scoped", an empty database list closes everything, a checked database defaults to "Full", and "Partial" without checked tables closes the database.
 
 | Level | Values | What it allows |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ A project grant can be narrowed not only by mode but by data: database → table
 
 Row rules are frozen per day: the first day of the window and the random sample are fixed on first access, so repeated browsing within a day returns the same rows. Operations on restricted tables are audited with `[LOCK:date|sample|cap]`. Data transfer and the file exchange are rejected for restricted tables, otherwise the rule could be bypassed by copying.
 
-The range is configured in the right sidebar: grant card → “Data range”. The panel lists only databases and tables the project can currently see, so widening a range after narrowing requires “All data” first.
+The range is configured in the right sidebar: grant card → “Data range”. This is the single block for granting databases: name filter, “Select all” / “Clear all” buttons and a mode selector in the row of a checked database. The panel lists only databases and tables the project can currently see, so widening a range after narrowing requires “All data” first. Denial codes are preserved: `DATABASE_NOT_GRANTED` for a database outside the list, `DATA_DENIED` for a table or row outside the range.
 
 ### Project-scoped grants (ro / rw)
 
@@ -220,9 +220,9 @@ Both are contracts of the official right sidebar and are easily mistaken for plu
 
 ### SQL Server: NTLM and named instances
 
-**Signing in with a domain account** uses NTLM with an explicit login and password: `auth=ntlm` in the URL (or the "Authentication" selector in the connection form) plus a login written as `LOGX\user` or `user@logx.work`. The domain is derived from the login (`logx.work` → `LOGX`) and a separate `domain` value overrides it. Integrated Windows authentication (the current Windows account, SSPI) is not supported — the password is required. The NTLM handshake runs over the same TLS, so `encrypt` / `trustServerCertificate` behave exactly as they do for a SQL login.
+**Signing in with a domain account** uses NTLM with an explicit login and password: `auth=ntlm` in the URL (or the "Authentication" selector in the connection form) plus a login written as `EXAMPLE\user` or `user@example.com`. The domain is derived from the login (`example.com` → `EXAMPLE`) and a separate `domain` value overrides it. Integrated Windows authentication (the current Windows account, SSPI) is not supported — the password is required. The NTLM handshake runs over the same TLS, so `encrypt` / `trustServerCertificate` behave exactly as they do for a SQL login.
 
-**A named instance goes into the address**, not the port: `srv-mssql-dev\SQL2019` (`srv-mssql-dev%5CSQL2019` in a URL). The port is then omitted: SQL Server Browser resolves the instance's real TCP port (e.g. `54974`) over UDP 1434, and that port can change, so the connection keeps only the instance name.
+**A named instance goes into the address**, not the port: `host.example.net\INSTANCE` (`host.example.net%5CINSTANCE` in a URL). The port is then omitted: SQL Server Browser resolves the instance's real TCP port (e.g. `51234`) over UDP 1434, and that port can change, so the connection keeps only the instance name.
 
 ---
 

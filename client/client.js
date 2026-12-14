@@ -1804,6 +1804,8 @@ window.__ModuleLoader__.load({
 				".dbt-scope-rule{display:inline-flex;gap:4px;align-items:center}",
 				".dbt-in-sm{flex:0 1 auto;min-width:72px;font-size:var(--dbt-caption);height:auto;padding:2px 6px}",
 				".dbt-scope-db label,.dbt-scope-tb label{flex:0 1 auto;min-width:0}",
+				".dbt-scope-filter{display:flex;gap:8px;align-items:center;flex-wrap:wrap}",
+				".dbt-scope-filter .dbt-in{flex:1 1 140px;min-width:0}",
 				".dbt-scope-db .dbt-in-sm,.dbt-scope-tb .dbt-in-sm{flex:0 0 auto;width:auto;min-width:72px}",
 				".dbt-scope-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 				".dbt-btn-sm{padding:2px 8px;font-size:var(--dbt-caption)}",
@@ -3045,12 +3047,14 @@ window.__ModuleLoader__.load({
 		function GrantScopeEditor(props) {
 			const g = props.grant || {};
 			const saved = g.dataScope && typeof g.dataScope === "object" ? g.dataScope : null;
-			const initScoped = !!(saved && saved.level === "scoped");
+			// 旧式授权只有 databases 清单：视为「按范围限制」，其中勾选的库默认全量访问
+			const legacyDbs = !saved && Array.isArray(g.databases) ? g.databases.map(String) : null;
+			const initScoped = saved ? saved.level === "scoped" : Array.isArray(g.databases);
 			const [open, setOpen] = React.useState(false);
 			const [level, setLevel] = React.useState(initScoped ? "scoped" : "all");
 			const [allDbs, setAllDbs] = React.useState(null);
-			const [dbs, setDbs] = React.useState(initScoped ? (saved.databases || []).map(String) : []);
-			const [dbModes, setDbModes] = React.useState(initScoped ? { ...(saved.databaseModes || {}) } : {});
+			const [dbs, setDbs] = React.useState(saved ? (saved.databases || []).map(String) : (legacyDbs || []));
+			const [dbModes, setDbModes] = React.useState(saved ? { ...(saved.databaseModes || {}) } : {});
 			const [tbls, setTbls] = React.useState(initScoped && saved.tables ? JSON.parse(JSON.stringify(saved.tables)) : {});
 			const [dateRules, setDateRules] = React.useState(initScoped ? (saved.dateRules || []).map((r) => ({ ...r })) : []);
 			const [sampleRules, setSampleRules] = React.useState(initScoped ? (saved.sampleRules || []).map((r) => ({ ...r })) : []);
@@ -3059,6 +3063,7 @@ window.__ModuleLoader__.load({
 			const [expanded, setExpanded] = React.useState({});
 			const [saving, setSaving] = React.useState(false);
 			const [err, setErr] = React.useState("");
+			const [q, setQ] = React.useState("");
 			const busy = props.busy === "grant" || saving;
 
 			const nameOf = (e) => (typeof e === "string" ? e : (e && e.name) || "");
@@ -3078,14 +3083,19 @@ window.__ModuleLoader__.load({
 			function patchDbMode(db, mode) {
 				setDbModes((m) => {
 					const next = { ...m };
-					if (mode === "partial") delete next[db];
-					else next[db] = mode;
+					if (mode === "partial") next[db] = "partial";
+					else delete next[db];
 					return next;
 				});
 			}
 			function toggleDb(db, on) {
 				setDbs((cur) => (on ? [...new Set([...cur, db])] : cur.filter((x) => x !== db)));
 				if (!on) {
+					setDbModes((m) => {
+						const next = { ...m };
+						delete next[db];
+						return next;
+					});
 					setTbls((m) => {
 						const next = { ...m };
 						delete next[db];
@@ -3166,7 +3176,7 @@ window.__ModuleLoader__.load({
 				if (level === "all") return { level: "all" };
 				const scope = { level: "scoped", databases: dbs.slice() };
 				const dm = {};
-				for (const d of dbs) if (dbModes[d] === "full") dm[d] = "full";
+				for (const d of dbs) if (dbModes[d] === "partial") dm[d] = "partial";
 				if (Object.keys(dm).length) scope.databaseModes = dm;
 				const tt = {};
 				for (const d of dbs) {
@@ -3261,7 +3271,12 @@ window.__ModuleLoader__.load({
 			}
 
 			if (!g.mode) return null;
-			const list = allDbs || dbs;
+			const source = allDbs || dbs;
+			const needle = q.trim().toLowerCase();
+			const list = needle === "" ? source : source.filter((d) => d.toLowerCase().includes(needle));
+			function selectVisible(on) {
+				for (const d of list) toggleDb(d, on);
+			}
 			const head = React.createElement("button", {
 				type: "button",
 				className: "dbt-lockhead",
@@ -3285,7 +3300,7 @@ window.__ModuleLoader__.load({
 						key: "mode",
 						className: "dbt-in dbt-in-sm",
 						"aria-label": t("scopeDbMode", { db }),
-						value: dbModes[db] === "full" ? "full" : "partial",
+						value: dbModes[db] === "partial" ? "partial" : "full",
 						disabled: busy,
 						onChange: (e) => patchDbMode(db, e.target.value),
 					},
@@ -3320,6 +3335,19 @@ window.__ModuleLoader__.load({
 					}, label))),
 				level === "scoped" ? React.createElement("div", { className: "dbt-scope-dbs" },
 					React.createElement("div", { className: "dbt-scope-hint" }, t("scopeHint")),
+					React.createElement("div", { className: "dbt-scope-filter" },
+						React.createElement("input", {
+							className: "dbt-in",
+							type: "search",
+							value: q,
+							disabled: busy,
+							placeholder: t("grantDbFilter"),
+							"aria-label": t("grantDbFilter"),
+							onChange: (e) => setQ(e.target.value),
+						}),
+						React.createElement("button", { type: "button", className: "dbt-btn dbt-btn-sm", disabled: busy || list.length === 0, onClick: () => selectVisible(true) }, t("grantDbSelectAll")),
+						React.createElement("button", { type: "button", className: "dbt-btn dbt-btn-sm", disabled: busy || list.length === 0, onClick: () => selectVisible(false) }, t("grantDbClearAll")),
+						React.createElement("span", { className: "dbt-muted" }, t("grantDbFilterCount", { shown: dbs.length, total: source.length }))),
 					list.length === 0 ? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading")) : null,
 					dbRows) : null,
 				React.createElement("div", { className: "dbt-scope-actions" },
@@ -3330,181 +3358,6 @@ window.__ModuleLoader__.load({
 			return React.createElement("div", { className: "dbt-lock" }, head, open ? body : null);
 		}
 
-		function GrantDbPicker(props) {
-			const g = props.grant || {};
-			const savedList = Array.isArray(g.databases) ? g.databases.map(String) : null; // null=字段缺省（历史授权，不限）
-			const sqlite = (props.conn && props.conn.kind) === "sqlite";
-			const [open, setOpen] = React.useState(false);
-			const [list, setList] = React.useState(null); // null=尚未加载（展开时才拉列表）
-			const [err, setErr] = React.useState("");
-			const [sel, setSel] = React.useState(null); // null=未编辑：按已保存值推导
-			const [filter, setFilter] = React.useState(""); // 按库名过滤列表（大实例上几百个库）
-			const [saving, setSaving] = React.useState(false);
-			const [saveErr, setSaveErr] = React.useState("");
-			const timer = React.useRef(null);
-			const pending = React.useRef(null);
-			const busy = props.busy === "grantdb" || saving;
-
-			// 候选项＝连接返回的库 + 已授权但清单里没有的库（库被删/改名时不静默丢失）
-			const candidates = list ? list.slice() : [];
-			if (list && savedList) {
-				for (const n of savedList) {
-					if (!candidates.some((x) => x.toLowerCase() === n.toLowerCase())) candidates.push(n);
-				}
-			}
-			const allowedNow = savedList === null ? candidates : candidates.filter((n) => savedList.some((x) => x.toLowerCase() === n.toLowerCase()));
-			// 过滤只影响「看得见哪些」，不改变候选集本身：否则保存时会把没显示出来的库误判为未勾选
-			const needle = filter.trim().toLowerCase();
-			const visible = needle === "" ? candidates : candidates.filter((n) => n.toLowerCase().includes(needle));
-			const selected = sel === null ? allowedNow : sel;
-			const selectedMap = {};
-			for (const n of selected) selectedMap[n] = true;
-
-			// 勾选即保存：先更新界面，再防抖落库（连点几下只发一次请求）
-			function schedule(next) {
-				setSel(next);
-				pending.current = next;
-				if (timer.current !== null) clearTimeout(timer.current);
-				timer.current = setTimeout(() => {
-					timer.current = null;
-					void flush();
-				}, 250);
-			}
-			async function flush() {
-				const next = pending.current;
-				if (next === null || !props.projectPath) return;
-				setSaveErr("");
-				setSaving(true);
-				try {
-					await api("grants", { method: "PUT", body: { projectPath: props.projectPath, connId: g.connId, mode: g.mode, databases: next } });
-					if (pending.current === next) pending.current = null;
-					await props.reload();
-				} catch (e) {
-					setSaveErr(String((e && e.message) || e));
-				} finally {
-					setSaving(false);
-				}
-			}
-			React.useEffect(() => () => {
-				if (timer.current !== null) clearTimeout(timer.current);
-			}, []);
-			function toggle(name, on) {
-				const next = selected.filter((n) => n !== name);
-				if (on) next.push(name);
-				schedule(next);
-			}
-			function setAll(on) {
-				// 有过滤词时「全选/全不选」只作用于当前可见的库：勾一个家族的库不必先清空过滤
-				if (needle === "") {
-					schedule(on ? candidates.slice() : []);
-					return;
-				}
-				const keep = new Set(selected.map((n) => n.toLowerCase()));
-				const shown = new Set(visible.map((n) => n.toLowerCase()));
-				schedule(on
-					? candidates.filter((n) => shown.has(n.toLowerCase()) || keep.has(n.toLowerCase()))
-					: candidates.filter((n) => keep.has(n.toLowerCase()) && !shown.has(n.toLowerCase())));
-			}
-			async function load() {
-				setErr("");
-				// 路径为空时接口只会返回 UNAUTHORIZED_PROJECT；就地说明原因，不发无意义的请求
-				if (!props.projectPath) { setErr(t("needProjectPath")); return; }
-				try {
-					const data = await api("grant-databases" + qs({ project: props.projectPath, connId: g.connId }));
-					setList(Array.isArray(data) ? data.map(String) : []);
-				} catch (e) {
-					setErr(String((e && e.message) || e));
-				}
-			}
-			function onToggleOpen() {
-				const next = !open;
-				setOpen(next);
-				if (next && list === null && !sqlite) load();
-			}
-			const allChosen = candidates.length > 0 && candidates.every((n) => selectedMap[n] === true);
-			const summary = savedList === null || (sel === null && allChosen)
-				? t("grantDbAll")
-				: selected.length === 0
-					? t("grantDbNoneSelected")
-					: selected.join(", ");
-			const head = React.createElement(
-				"button",
-				{
-					type: "button",
-					className: "dbt-row",
-					"aria-expanded": open,
-					"aria-label": t("grantDbToggle") + ": " + summary,
-					disabled: busy,
-					style: { width: "100%", justifyContent: "flex-start", gap: 6, padding: 0, border: "none", background: "transparent", color: "inherit", cursor: "pointer", font: "inherit", fontSize: "var(--dbt-caption, 11px)", textAlign: "left" },
-					onClick: onToggleOpen,
-				},
-				React.createElement("span", { className: "dbt-chev", "aria-hidden": "true" }, open ? "▾" : "▸"),
-				React.createElement("span", { className: "dbt-muted", style: { flex: "none" } }, t("grantDbLabel")),
-				React.createElement("span", { className: "dbt-treename", style: selected.length === 0 ? { color: "var(--dbt-text-secondary)" } : null }, summary),
-				saving ? React.createElement("span", { className: "dbt-muted", style: { flex: "none" } }, t("saving")) : null,
-				!saving && saveErr ? React.createElement("span", { className: "dbt-err", style: { flex: "none" } }, t("grantDbSaveErr")) : null,
-			);
-			let body = null;
-			if (open) {
-				if (sqlite) {
-					body = React.createElement("div", { className: "dbt-muted", style: { paddingLeft: 18 } }, t("grantDbSqlite"));
-				} else if (err) {
-					body = React.createElement(
-						"div",
-						{ className: "dbt-browse-errorbox", style: { paddingLeft: 18 } },
-						React.createElement("div", { className: "dbt-err" }, t("grantDbLoadErr") + ": " + err),
-						React.createElement("button", { className: "dbt-btn", type: "button", onClick: () => load() }, t("grantDbRetry")),
-					);
-				} else if (list === null) {
-					body = React.createElement("div", { className: "dbt-muted", style: { paddingLeft: 18 } }, t("grantDbLoading"));
-				} else if (candidates.length === 0) {
-					body = React.createElement("div", { className: "dbt-muted", style: { paddingLeft: 18 } }, t("grantDbNone"));
-				} else {
-					body = React.createElement(
-						"div",
-						{ style: { display: "flex", flexDirection: "column", gap: 6, paddingLeft: 18 } },
-						React.createElement("div", { className: "dbt-row", role: "group", "aria-label": t("grantDbLabel") },
-							React.createElement("input", {
-								type: "search",
-								className: "dbt-dbfilter",
-								placeholder: t("grantDbFilter"),
-								"aria-label": t("grantDbFilter"),
-								value: filter,
-								disabled: busy,
-								style: { flex: "1 1 96px", minWidth: 64 },
-								onChange: (e) => setFilter(e.target.value),
-							}),
-							React.createElement("button", { className: "dbt-btn", type: "button", disabled: busy, onClick: () => setAll(true) }, t("grantDbSelectAll")),
-							React.createElement("button", { className: "dbt-btn", type: "button", disabled: busy, onClick: () => setAll(false) }, t("grantDbClearAll")),
-							needle === "" ? null : React.createElement("span", { className: "dbt-muted", style: { flex: "none" } }, t("grantDbFilterCount", { shown: visible.length, total: candidates.length })),
-							saveErr ? React.createElement("button", { className: "dbt-btn", type: "button", disabled: saving, onClick: () => flush() }, t("grantDbRetry")) : null,
-						),
-						saveErr ? React.createElement("div", { className: "dbt-err" }, t("grantDbSaveErr") + ": " + saveErr) : null,
-						selected.length === 0 ? React.createElement("div", { className: "dbt-muted" }, t("grantDbEmptySel")) : null,
-						React.createElement(
-							"div",
-							{ style: { maxHeight: 200, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2, border: "1px solid var(--dbt-separator)", borderRadius: "var(--dbt-radius-ctrl)", padding: "4px 8px" } },
-							visible.length === 0
-								? React.createElement("div", { className: "dbt-muted", style: { padding: "4px 0" } }, t("grantDbFilterNone"))
-								: null,
-							visible.map((name) => React.createElement(
-								"label",
-								{ key: name, className: "dbt-row", style: { gap: 6, cursor: "pointer", minHeight: 22, flexWrap: "nowrap" } },
-								React.createElement("input", {
-									className: "dbt-dbcheck",
-									type: "checkbox",
-									checked: selectedMap[name] === true,
-									disabled: busy,
-									onChange: (e) => toggle(name, e.target.checked),
-								}),
-								React.createElement("span", { style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, name),
-							)),
-						),
-					);
-				}
-			}
-			return React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 4 } }, head, body);
-		}
 		function GrantsView(props) {
 			const { conns, grants, projectPath } = props;
 			const grantedCount = (grants || []).length;
@@ -3519,8 +3372,15 @@ window.__ModuleLoader__.load({
 					} else {
 						// 新建授权默认「一个库都不允许」：库访问只能来自用户主动勾选；
 						// 已存在的授权改模式时不动库清单
-						const existing = (grants || []).some((x) => x.connId === connId);
-						const body = existing ? { projectPath, connId, mode } : { projectPath, connId, mode, databases: [] };
+						const existing = (grants || []).find((x) => x.connId === connId);
+						// 改模式是整体替换：把已存的数据范围原样带回，避免切换只读/读写时清空范围
+						const body = existing
+							? {
+								projectPath, connId, mode,
+								...(existing.dataScope ? { dataScope: existing.dataScope } : {}),
+								...(existing.databases !== undefined ? { databases: existing.databases } : {}),
+							}
+							: { projectPath, connId, mode, databases: [] };
 						await api("grants", { method: "PUT", body });
 					}
 					await props.reload();
@@ -3597,16 +3457,6 @@ window.__ModuleLoader__.load({
 								React.createElement("span", { className: "dbt-modelabel" }, label)));
 						}),
 					),
-					// 库范围：只在已授权时出现（未授权时没有库清单可言），改动即时保存
-					m ? React.createElement(GrantDbPicker, {
-						key: c.id + ":db",
-						grant: grants.find((x) => x.connId === c.id),
-						conn: c,
-						projectPath: projectPath,
-						run: props.run,
-						reload: props.reload,
-						busy: props.busy,
-					}) : null,
 					m ? React.createElement(GrantScopeEditor, {
 						key: c.id + ":scope",
 						grant: grants.find((x) => x.connId === c.id),

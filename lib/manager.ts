@@ -54,6 +54,8 @@ import {
   schemaFromLocator,
   scopeAllowsDatabase,
   scopeAllowsTable,
+  scopeDeniedReason,
+  scopeFromGrant,
   statementScopeViolation,
   tableDataMode,
   tableLockKind,
@@ -794,6 +796,7 @@ export class DbToolService {
     const auditKw = kw.length > 100 ? kw.slice(0, 100) + '…' : kw;
     const auditStmt = `PREVIEW ${t} SEARCH "${auditKw}" LIMIT ${capped} OFFSET ${off}`;
     const { db, schema } = this.requireInScope(scope, adapter.kind, key, connId, 'preview', database, t, auditStmt);
+
     const scoped = scope?.level === 'scoped';
     const partial = scoped && db !== undefined && tableDataMode(scope, db, schema, t) === 'partial';
     const lock = partial && db !== undefined ? tableLockKind(scope, db, t) : undefined;
@@ -1321,11 +1324,19 @@ export class DbToolService {
     if (needWrite && grant.mode === 'ro') {
       throw new DbToolError('READ_ONLY', 'This connection is read-only (ro) for the current project; write operations are refused');
     }
+    // dataScope — источник истины; databases только читается для совместимости и для зеркала в старых сборках
+    const scope = scopeFromGrant(grant);
+    const databases =
+      scope === undefined
+        ? grant.databases
+        : scope.level === 'all'
+          ? undefined
+          : scope.databases;
     return {
       key,
       mode: grant.mode,
-      ...(grant.databases !== undefined ? { databases: grant.databases } : {}),
-      ...(grant.dataScope !== undefined ? { scope: grant.dataScope } : {}),
+      ...(databases !== undefined ? { databases } : {}),
+      ...(scope !== undefined ? { scope } : {}),
     };
   }
 
@@ -1338,7 +1349,7 @@ export class DbToolService {
   ): Promise<{ key: string; mode: 'ro' | 'rw'; adapter: DatabaseAdapter; databases?: string[]; scope?: DataScope }> {
     const access = this.accessFor(projectPath, connId, needWrite);
     // 库白名单判定放在 ro 判定之后：只读连接上的写操作仍以 READ_ONLY 优先报出
-    this.assertDatabaseAllowed(access.databases, connId, database);
+    this.assertDatabaseAllowed(access.databases, connId, database, access.scope);
     const adapter = await this.adapterFor(connId, access.mode);
     return {
       key: access.key,
@@ -1366,20 +1377,20 @@ export class DbToolService {
    * 库白名单校验：字段缺省（undefined）= 不限；空数组 = 一个库都不允许；
    * 目标库不可判定时放行（单文件库与未指定库的连接）。
    */
-  private assertDatabaseAllowed(allowed: string[] | undefined, connId: string, database?: string): void {
+  private assertDatabaseAllowed(allowed: string[] | undefined, connId: string, database?: string, scope?: DataScope): void {
     if (allowed === undefined) return;
     const target = this.targetDatabaseName(connId, database);
     if (!target) return;
     if (allowed.length === 0) {
       throw new DbToolError(
         'DATABASE_NOT_GRANTED',
-        `No database is granted for connection ${connId}: tick the required databases in the "Project grants" panel (changes are saved automatically)`,
+        `Data scope: no database is allowed for the current project (connection ${connId}): tick the required databases in the "Project grants" panel → "Data range"`,
       );
     }
     if (allowed.some((db) => db.toLowerCase() === target.toLowerCase())) return;
     throw new DbToolError(
       'DATABASE_NOT_GRANTED',
-      `Database ${target} is not granted for connection ${connId} (databases allowed for this project: ${allowed.join(', ')})`,
+      `${scopeDeniedReason(scope, 'database', target)} (connection ${connId})`,
     );
   }
 
@@ -1388,7 +1399,7 @@ export class DbToolService {
     const key = normalizeProjectKey(projectPath ?? '');
     const grant = this.store.grants.resolve(key, connId);
     if (!grant) throw new DbToolError('UNAUTHORIZED_PROJECT', `Project is not granted this connection: ${connId}`);
-    this.assertDatabaseAllowed(grant.databases, connId, database);
+    this.assertDatabaseAllowed(grant.databases, connId, database, scopeFromGrant(grant));
   }
 
   /* -- 数据锁（dataScope）内部 -- */
@@ -1450,11 +1461,11 @@ export class DbToolService {
       this.denyLocked(projectKey, connId, action, statement, 'The data scope is configured but this connection has no default database: specify the database explicitly (or store a default database on the connection)');
     }
     if (!scopeAllowsDatabase(scope, db)) {
-      this.denyLocked(projectKey, connId, action, statement, `Data scope: database "${db}" is outside the range allowed for the current project`);
+      this.denyLocked(projectKey, connId, action, statement, scopeDeniedReason(scope, 'database', db));
     }
     const schema = schemaFromLocator(kind, database);
     if (table !== undefined && !scopeAllowsTable(scope, db, schema, table)) {
-      this.denyLocked(projectKey, connId, action, statement, `Data scope: table "${table}" is outside the range allowed for the current project`);
+      this.denyLocked(projectKey, connId, action, statement, scopeDeniedReason(scope, 'table', table));
     }
     return { db, schema };
   }

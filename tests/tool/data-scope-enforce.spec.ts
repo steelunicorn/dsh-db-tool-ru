@@ -8,9 +8,11 @@ import type { Fixture } from './fixture.js';
 import { normalizeProjectKey } from '../../lib/store/index.js';
 import type { QueryResult } from '../../lib/adapters/types.js';
 
+// 库必须显式 partial 才会逐表收窄；full 库表示该库内全部数据
 const SCOPED = {
   level: 'scoped' as const,
   databases: ['app'],
+  databaseModes: { app: 'partial' as const },
   tables: { app: [{ name: 'users', mode: 'full' as const }] },
 };
 
@@ -72,12 +74,13 @@ describe('data scope: statement gate', () => {
     }
   });
 
-  it('白名单外的库 → DATA_DENIED', async () => {
+  it('白名单外的库 → DATABASE_NOT_GRANTED', async () => {
     const fx = await makeFixture('rw');
     try {
       lockProject(fx);
       await expect(fx.service.query(fx.projectA, CONN_ID, 'select * from users', [], undefined, 'other')).rejects.toMatchObject({
-        code: 'DATA_DENIED',
+        code: 'DATABASE_NOT_GRANTED',
+        message: expect.stringContaining('Data scope: database "other" is outside the range allowed for the current project (data scope: 1 database, 1 table)'),
       });
     } finally {
       await fx.dispose();
@@ -99,6 +102,7 @@ describe('data scope: metadata filtering', () => {
       lockProject(fx, {
         level: 'scoped',
         databases: ['app'],
+        databaseModes: { app: 'partial' },
         tables: {
           app: [
             { name: 'users', mode: 'full' },
@@ -177,6 +181,7 @@ describe('data scope: browse enforcement', () => {
   const FULL_AND_PARTIAL = {
     level: 'scoped' as const,
     databases: ['app'],
+    databaseModes: { app: 'partial' as const },
     tables: {
       app: [
         { name: 'users', mode: 'full' as const },

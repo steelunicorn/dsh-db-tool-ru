@@ -161,10 +161,10 @@ describe('GrantStore', () => {
       expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'ro', databases: ['sales', 'hr'] }]);
     });
 
-    it('omitting databases keeps the stored list; an empty array forbids every database', () => {
+    it('re-granting without databases clears the stored list; an empty array forbids every database', () => {
       store.grants.grant(p1, 'conn-a', 'rw', { databases: ['sales'] });
-      store.grants.grant(p1, 'conn-a', 'rw'); // undefined = keep
-      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', databases: ['sales'] });
+      store.grants.grant(p1, 'conn-a', 'rw'); // undefined = full replacement (legacy semantics)
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw' });
       store.grants.grant(p1, 'conn-a', 'rw', { databases: [] }); // [] = 一个库都不允许
       expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', databases: [] });
       expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'rw', databases: [] }]);
@@ -225,19 +225,24 @@ describe('GrantStore', () => {
       const scope = { level: 'scoped' as const, databases: ['db1'], tables: { db1: ['users'] } };
       store.grants.grant(p1, 'conn-a', 'ro', { dataScope: scope });
       const normalized = { level: 'scoped', databases: ['db1'], tables: { db1: [{ name: 'users' }] } };
-      expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'ro', dataScope: normalized }]);
-      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'ro', dataScope: normalized });
+      // databases 是 dataScope 的镜像（старые сборки читают только его）
+      expect(store.grants.grantsFor(p1)).toEqual([
+        { connId: 'conn-a', mode: 'ro', databases: ['db1'], dataScope: normalized },
+      ]);
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'ro', databases: ['db1'], dataScope: normalized });
       const raw = JSON.parse(fs.readFileSync(path.join(home, 'db-tool', 'grants.json'), 'utf8')) as {
         grants: Record<string, { dataScope?: unknown }[]>;
       };
       expect(raw.grants[p1]?.[0]?.dataScope).toEqual(normalized);
     });
 
-    it('keeps a scoped config when only the mode changes, and clears it on level all', () => {
+    it('replaces the scoped config on re-grant and clears it on level all', () => {
       const scope = { level: 'scoped' as const, databases: ['db1'] };
       store.grants.grant(p1, 'conn-a', 'ro', { dataScope: scope });
-      store.grants.grant(p1, 'conn-a', 'rw'); // dataScope omitted = keep
-      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', dataScope: scope });
+      store.grants.grant(p1, 'conn-a', 'rw'); // dataScope omitted = full replacement
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw' });
+      store.grants.grant(p1, 'conn-a', 'rw', { dataScope: scope });
+      expect(store.grants.resolve(p1, 'conn-a')).toEqual({ mode: 'rw', databases: ['db1'], dataScope: scope });
       store.grants.grant(p1, 'conn-a', 'rw', { dataScope: { level: 'all' } }); // explicit all = clear
       expect(store.grants.grantsFor(p1)).toEqual([{ connId: 'conn-a', mode: 'rw' }]);
     });
@@ -260,6 +265,21 @@ describe('GrantStore', () => {
           schemaCapable: true,
         }),
       ).not.toThrow();
+    });
+
+    it('mirrors databases from dataScope and drops the mirror for level all', () => {
+      store.grants.grant(p1, 'conn-a', 'rw', {
+        dataScope: { level: 'scoped', databases: ['db1'] },
+        schemaCapable: false,
+      });
+      const scopedGrant = store.grants.resolve(p1, 'conn-a');
+      expect(scopedGrant?.databases).toEqual(['db1']);
+      expect(scopedGrant?.dataScope?.databases).toEqual(['db1']);
+
+      store.grants.grant(p1, 'conn-a', 'rw', { dataScope: { level: 'all' }, schemaCapable: false });
+      const cleared = store.grants.resolve(p1, 'conn-a');
+      expect(cleared?.dataScope).toBeUndefined();
+      expect(cleared?.databases).toBeUndefined();
     });
 
     it('treats a legacy file without dataScope as full data and adds the field on write', () => {

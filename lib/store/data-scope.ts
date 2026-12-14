@@ -346,28 +346,70 @@ export function schemaFromLocator(kind: DbKind, locator: string | undefined): st
 
 /** 库级判定：scoped 且库名不在白名单 → false。scope 缺省（全部数据）恒 true */
 export function scopeAllowsDatabase(scope: DataScope | undefined, db: string | undefined): boolean {
-  if (scope === undefined || scope.level !== 'scoped') return true;
-  if (db === undefined) return false;
-  return scope.databases.includes(db);
+	if (scope === undefined || scope.level !== 'scoped') return true;
+	if (db === undefined) return false;
+	return scope.databases.includes(db);
+}
+
+/** Короткая сводка области для единого текста отказа: «N databases, M tables». */
+export function scopeSummary(scope: DataScope | undefined): string {
+	if (scope === undefined || scope.level !== 'scoped') return 'all data';
+	const tables = scope.tables ? Object.values(scope.tables).reduce((n, list) => n + list.length, 0) : 0;
+	const dbs = scope.databases.length;
+	return `${dbs} database${dbs === 1 ? '' : 's'}, ${tables} table${tables === 1 ? '' : 's'}`;
+}
+
+/** Единый текст отказа по области данных: одинаков для базы, таблицы и коллекции. */
+export function scopeDeniedReason(scope: DataScope | undefined, kind: 'database' | 'table' | 'collection', name: string): string {
+	return `Data scope: ${kind} "${name}" is outside the range allowed for the current project (data scope: ${scopeSummary(scope)})`;
+}
+
+/**
+ * 从 grants.json 条目解析生效的数据范围：
+ *  - dataScope 是唯一权威（databases 只是它的镜像）；
+ *  - dataScope 缺省但存在 databases —— 兼容存量授权：勾选的库默认 full，空数组 = 什么都不给；
+ *  - 两者都缺省 → undefined（全部数据）。
+ */
+export function scopeFromGrant(grant: { databases?: string[]; dataScope?: DataScope }): DataScope | undefined {
+	if (grant.dataScope?.level === 'scoped') return grant.dataScope;
+	if (grant.databases !== undefined) {
+		const databases = [...grant.databases];
+		const databaseModes: Record<string, DataMode> = {};
+		for (const db of databases) databaseModes[db] = 'full';
+		return { level: 'scoped', databases, databaseModes };
+	}
+	return undefined;
 }
 
 /** 表清单的生效键：三层语义带 schema 时优先 "db.schema" 键（nearest-key-wins），回退库键 */
 function tableEntries(scope: DataScope, db: string | undefined, schema: string | undefined): TableScopeEntry[] | undefined {
-  if (scope.tables === undefined) return undefined;
-  if (schema !== undefined && db !== undefined) {
-    const scopedList = scope.tables[`${db}.${schema}`];
-    if (scopedList !== undefined) return scopedList;
-  }
-  return scope.tables[db ?? ''];
+	if (scope.tables === undefined) return undefined;
+	if (schema !== undefined && db !== undefined) {
+		const scopedList = scope.tables[`${db}.${schema}`];
+		if (scopedList !== undefined) return scopedList;
+	}
+	return scope.tables[db ?? ''];
 }
 
-/** 表级判定：库可见的前提下，按 schema 键 → 库键回退查表白名单（缺省整库可见） */
+/** 库（或模式）的读取模式：schema 键 > 库键 > full。 */
+function objectMode(scope: DataScope, db: string | undefined, schema: string | undefined): DataMode {
+	const schemaMode = schema !== undefined && db !== undefined ? scope.schemaModes?.[`${db}.${schema}`] : undefined;
+	if (schemaMode !== undefined) return schemaMode;
+	const dbMode = db !== undefined ? scope.databaseModes?.[db] : undefined;
+	return dbMode ?? 'full';
+}
+
+/**
+ * 表级判定：库可见的前提下——
+ *  - 库/模式为 full → 整库可见（表级 mode 只收紧行数，不隐藏表）；
+ *  - 库/模式为 partial → 只有显式勾选的表可见，一个都没勾 = 整库不可读。
+ */
 export function scopeAllowsTable(scope: DataScope | undefined, db: string | undefined, schema: string | undefined, table: string): boolean {
-  if (!scopeAllowsDatabase(scope, db)) return false;
-  if (scope === undefined || scope.level !== 'scoped') return true;
-  const list = tableEntries(scope, db, schema);
-  if (list === undefined) return true;
-  return list.some((e) => e.name === table);
+	if (!scopeAllowsDatabase(scope, db)) return false;
+	if (scope === undefined || scope.level !== 'scoped') return true;
+	if (objectMode(scope, db, schema) === 'full') return true;
+	const list = tableEntries(scope, db, schema);
+	return list !== undefined && list.some((e) => e.name === table);
 }
 
 /** 表的锁规则：抽样优先于日期（配置层已互斥，这里防御性再判）；无规则返回 undefined。
@@ -381,19 +423,15 @@ export function tableLockKind(scope: DataScope | undefined, db: string | undefin
 }
 
 /**
- * 表的生效读取范围：表级显式 mode > schema 级 > 库级 > partial（缺省收紧）。
+ * 表的生效读取范围：表级显式 mode > schema 级 > 库级 > full（勾选的库默认完全可用）。
  * 规则表恒 partial（规则即行级约束，优先于继承的 full）。未配置锁 = full（全部数据）。
  */
 export function tableDataMode(scope: DataScope | undefined, db: string | undefined, schema: string | undefined, table: string): DataMode {
-  if (scope === undefined || scope.level !== 'scoped') return 'full';
-  if (tableLockKind(scope, db, table) !== undefined) return 'partial';
-  const entry = tableEntries(scope, db, schema)?.find((e) => e.name === table);
-  if (entry?.mode !== undefined) return entry.mode;
-  const schemaMode = schema !== undefined && db !== undefined ? scope.schemaModes?.[`${db}.${schema}`] : undefined;
-  if (schemaMode !== undefined) return schemaMode;
-  const dbMode = db !== undefined ? scope.databaseModes?.[db] : undefined;
-  if (dbMode !== undefined) return dbMode;
-  return 'partial';
+	if (scope === undefined || scope.level !== 'scoped') return 'full';
+	if (tableLockKind(scope, db, table) !== undefined) return 'partial';
+	const entry = tableEntries(scope, db, schema)?.find((e) => e.name === table);
+	if (entry?.mode !== undefined) return entry.mode;
+	return objectMode(scope, db, schema);
 }
 
 /** tables() 的 locked 标记：full 表无标记（浏览端按普通表分页/计数）；partial 表 = date/sample/cap */
@@ -725,7 +763,7 @@ export function statementScopeViolation(
     return 'Data scope is enabled but this connection has no default database: pass an explicit database parameter (or store a default database on the connection) before running statements';
   }
   if (!scopeAllowsDatabase(scope, routedDb)) {
-    return `Data scope: database "${routedDb}" is outside the range allowed for the current project`;
+    return scopeDeniedReason(scope, 'database', routedDb);
   }
 
   if (kind === 'mongodb') return mongoScopeViolation(scope, statement, routedDb);
@@ -742,12 +780,12 @@ export function statementScopeViolation(
     return 'Data scope: stored procedure calls are unavailable in partial mode (a procedure body can reach any object)';
   }
   for (const db of databases) {
-    if (!scopeAllowsDatabase(scope, db)) return `Data scope: database "${db}" is outside the range allowed for the current project`;
+    if (!scopeAllowsDatabase(scope, db)) return scopeDeniedReason(scope, 'database', db);
   }
   for (const target of tables) {
     const { db, schema, table } = resolveTarget(kind, target, routedDb, locatorSchema, defaultSchema);
     if (!scopeAllowsTable(scope, db, schema, table)) {
-      return `Data scope: table "${target}" is outside the range allowed for the current project`;
+      return scopeDeniedReason(scope, 'table', target);
     }
     // 锁规则表（日期窗口/随机抽样）：任意形态的自由 SQL 一律拒绝（行级规则无法可靠注入
     // 任意语句），读取走结构化浏览路径（preview 自动叠加窗口/按天冻结抽样）
@@ -786,7 +824,7 @@ function mongoScopeViolation(scope: DataScope, statement: string, routedDb: stri
   }
   if (coll === undefined) return `Data scope: MongoDB operation ${op} has no collection name; treated as out of scope`;
   if (!scopeAllowsTable(scope, routedDb, undefined, coll)) {
-    return `Data scope: collection "${routedDb}.${coll}" is outside the range allowed for the current project`;
+    return scopeDeniedReason(scope, 'collection', `${routedDb}.${coll}`);
   }
   if (tableLockKind(scope, routedDb, coll) !== undefined) {
     return `Data scope: collection "${routedDb}.${coll}" is bound to a date/sample rule; free-form queries are unavailable, read it through data browsing`;

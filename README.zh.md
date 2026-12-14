@@ -73,7 +73,7 @@ execute_file(conn_id="<目标>", path="fn/pdt_income_storageobject_t.sql")   →
 
 ### 数据范围（数据锁）
 
-项目授权可按数据收紧，而不只按模式：库 → 表 → 行。授权保存 `dataScope`：缺省表示不限制（旧授权沿用），`level: "all"` 表示不限制，`level: "scoped"` 只允许列出的库与表。
+项目授权可按数据收紧，而不只按模式：库 → 表 → 行。授权保存 `dataScope`：缺省表示不限制（旧授权沿用），`level: "all"` 表示不限制，`level: "scoped"` 只允许列出的库与表。`dataScope` 是唯一权威来源，`databases` 作为其镜像写入以兼容旧版本与旧路由。没有 `dataScope` 但带有非空 `databases` 的旧授权打开为「按范围限制」，其中已勾选的库为完全访问；在「按范围限制」下库列表为空表示全部不可用，勾选的库默认「完全」，勾选「部分」但未选任何表时该库不可用。
 
 | 层级 | 取值 | 允许的内容 |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ execute_file(conn_id="<目标>", path="fn/pdt_income_storageobject_t.sql")   →
 
 行规则按天冻结：日期窗口的首日与随机抽样在首次访问时固定，当天重复浏览返回同一批行。受限表上的操作在审计日志中标记 `[LOCK:date|sample|cap]`。受限表的数据传输与文件交换会被拒绝，否则复制即可绕过规则。
 
-范围在右侧栏设置：授权卡片 →「数据范围」。面板只列出当前项目可见的库表，因此收紧后要放宽需先切「全部数据」。
+范围在右侧栏设置：授权卡片 →「数据范围」。这里是库授权的统一区块：名称过滤、「全选」/「全不选」按钮，以及已勾选库所在行的模式选择器。面板只列出当前项目可见的库表，因此收紧后要放宽需先切「全部数据」。拒绝代码保持不变：库不在列表内为 `DATABASE_NOT_GRANTED`，表或行超出范围为 `DATA_DENIED`。
 
 ### 项目级授权（ro / rw）
 
@@ -220,9 +220,9 @@ Navicat 风格的右侧栏多标签编辑器（CodeMirror 6）：
 
 ### SQL Server：NTLM 与命名实例
 
-**用域账号登录**走 NTLM + 显式账号密码：URL 里的 `auth=ntlm`（或连接表单里的「认证方式」），登录名写成 `LOGX\user` 或 `user@logx.work`。域由登录名推导（`logx.work` → `LOGX`），单独的 `domain` 可覆盖。**不支持** Windows 集成认证（当前 Windows 账号、SSPI）——密码必填。NTLM 握手走同一层 TLS，因此 `encrypt` / `trustServerCertificate` 与 SQL 登录完全一致。
+**用域账号登录**走 NTLM + 显式账号密码：URL 里的 `auth=ntlm`（或连接表单里的「认证方式」），登录名写成 `EXAMPLE\user` 或 `user@example.com`。域由登录名推导（`example.com` → `EXAMPLE`），单独的 `domain` 可覆盖。**不支持** Windows 集成认证（当前 Windows 账号、SSPI）——密码必填。NTLM 握手走同一层 TLS，因此 `encrypt` / `trustServerCertificate` 与 SQL 登录完全一致。
 
-**命名实例写在地址里**，而不是端口：`srv-mssql-dev\SQL2019`（URL 里写 `srv-mssql-dev%5CSQL2019`）。此时不填端口：实例的真实 TCP 端口（如 `54974`）由 SQL Server Browser 通过 UDP 1434 解析，且端口会变——连接里只留实例名。
+**命名实例写在地址里**，而不是端口：`host.example.net\INSTANCE`（URL 里写 `host.example.net%5CINSTANCE`）。此时不填端口：实例的真实 TCP 端口（如 `51234`）由 SQL Server Browser 通过 UDP 1434 解析，且端口会变——连接里只留实例名。
 
 ---
 
