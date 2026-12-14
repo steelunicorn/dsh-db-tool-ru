@@ -65,6 +65,8 @@ describe('grant scope editor', () => {
 		expect(joined).toContain('if (level === "all") return { level: "all" };');
 		expect(joined).toContain('const scope = { level: "scoped", databases: dbs.slice() };');
 		expect(joined).toContain('if (dbModes[d] === "partial") dm[d] = "partial";');
+		expect(joined).toContain('if (Object.keys(sm).length) scope.schemaModes = sm;');
+		expect(joined).toContain('if (hasSchemas && k !== d && schemaModes[k] === "full") continue;');
 		expect(joined).toContain('if (arr.length) tt[k] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));');
 		expect(joined).toContain('const dr = dateRules.filter((r) => dbModes[r.database] === "partial" && dbs.includes(r.database) && r.table && r.column);');
 		expect(joined).toContain('const sr = sampleRules.filter((r) => dbModes[r.database] === "partial" && dbs.includes(r.database) && r.table);');
@@ -85,7 +87,8 @@ describe('grant scope editor', () => {
 		expect(joined).toContain('const mode = dbModes[db] === "partial" ? "partial" : "full";');
 		expect(joined).toContain('if (on) {');
 		expect(joined).toContain('dbt-seg dbt-seg-sm dbt-seg-dbmode');
-		expect(joined).toContain('t("scopeTables")');
+		expect(joined).toContain('t("scopeFull")');
+		expect(joined).toContain('t("scopePartial")');
 		expect(joined).toContain('void ensureTables(db)');
 		expect(joined).toContain('on && mode === "partial"');
 	});
@@ -103,7 +106,7 @@ describe('grant scope editor', () => {
 	});
 
 	it('ключи scope* есть во всех трёх словарях', () => {
-		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading', 'scopeNoSchemas']) {
+		for (const key of ['scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint', 'scopeTables', 'scopeDbMode', 'scopeSchemaMode', 'scopeTableMode', 'scopeRule', 'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn', 'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel', 'scopeLoading', 'scopeNoSchemas']) {
 			const hits = lines.filter((l) => l.includes(key + ':')).length;
 			expect(hits, key).toBe(3);
 		}
@@ -125,5 +128,19 @@ describe('grant scope editor', () => {
 		expect(joined).toContain('t("scopeNoSchemas")');
 		expect(joined).not.toContain('api("tables"');
 		expect(joined).not.toContain('api("schemas"');
+	});
+
+	it('схемы: чекбокс и селектор «Полностью | Частично», частичный режим раскрывает таблицы', () => {
+		const joined = body.join('\n');
+		expect(joined).toContain('const [schemaModes, setSchemaModes] = React.useState(initScoped && saved && saved.schemaModes ? { ...saved.schemaModes } : {});');
+		expect(joined).toContain('function toggleSchema(db, sc, on) {');
+		expect(joined).toContain('setSchemaModes((m) => ({ ...m, [loc]: "full" }));');
+		expect(joined).toContain('function patchSchemaMode(db, sc, mode) {');
+		expect(joined).toContain('void ensureTables(loc);');
+		expect(joined).toContain('onChange: (e) => toggleSchema(db, sc, e.target.checked)');
+		expect(joined).toContain('onClick: () => patchSchemaMode(db, sc, v)');
+		expect(joined).toContain('sOn && sMode === "partial"');
+		expect(joined).toContain('t("scopeSchemaMode", { schema: sc })');
+		expect(joined).toContain('if (on) {\n\t\t\t\t\tsetSchemaModes');
 	});
 });

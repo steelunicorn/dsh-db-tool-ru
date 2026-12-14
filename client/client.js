@@ -358,6 +358,7 @@ window.__ModuleLoader__.load({
 			scopeHint: "只列出当前可见的库表；缩小范围后如需重新放开，先切「全部数据」保存。",
 			scopeTables: "表",
 			scopeDbMode: "{db} 的读取模式",
+			scopeSchemaMode: "{schema} 的读取模式",
 			scopeTableMode: "{table} 的读取模式",
 			scopeRule: "{table} 的行范围",
 			scopeRuleNone: "无（前 50 行）",
@@ -720,6 +721,7 @@ window.__ModuleLoader__.load({
 			scopeHint: "Only currently visible databases/tables are listed; to widen a range after narrowing, switch to All data and save first.",
 			scopeTables: "Tables",
 			scopeDbMode: "Read mode for {db}",
+			scopeSchemaMode: "Read mode for {schema}",
 			scopeTableMode: "Read mode for {table}",
 			scopeRule: "Row range for {table}",
 			scopeRuleNone: "None (first 50 rows)",
@@ -1078,6 +1080,7 @@ window.__ModuleLoader__.load({
 			scopeHint: "Показаны только видимые сейчас базы и таблицы; чтобы снова расширить диапазон, сначала сохраните «Все данные».",
 			scopeTables: "Таблицы",
 			scopeDbMode: "Режим чтения базы {db}",
+			scopeSchemaMode: "Режим чтения схемы {schema}",
 			scopeTableMode: "Режим чтения таблицы {table}",
 			scopeRule: "Диапазон строк таблицы {table}",
 			scopeRuleNone: "Нет (первые 50 строк)",
@@ -1805,10 +1808,10 @@ window.__ModuleLoader__.load({
 				".dbt-scope-hint{color:var(--dbt-text-secondary);font-size:var(--dbt-caption);line-height:1.4}",
 				".dbt-scope-db{align-items:center;gap:6px;flex-wrap:wrap}",
 				".dbt-scope-db .dbt-mono{overflow:hidden;text-overflow:ellipsis}",
-				".dbt-scope-tbls{display:flex;flex-direction:column;gap:4px;padding:4px 0 4px 16px}",
+				".dbt-scope-tbls{display:flex;flex-direction:column;gap:4px;padding:4px 0 4px 24px}",
 				".dbt-scope-schema{display:flex;flex-direction:column;gap:4px}",
 				".dbt-scope-schemahead{display:flex;align-items:center;gap:6px;padding:2px 0;background:none;border:0;color:var(--dbt-text);font:inherit;font-size:var(--dbt-caption);cursor:pointer;text-align:left}",
-				".dbt-scope-schema-tbls{display:flex;flex-direction:column;gap:4px;padding:2px 0 4px 16px}",
+				".dbt-scope-schema-tbls{display:flex;flex-direction:column;gap:4px;padding:2px 0 4px 20px}",
 				".dbt-scope-tb{align-items:center;gap:6px;flex-wrap:wrap}",
 				".dbt-scope-rule{display:inline-flex;gap:4px;align-items:center}",
 				".dbt-in-sm{flex:0 1 auto;min-width:72px;font-size:var(--dbt-caption);height:auto;padding:2px 6px}",
@@ -3067,6 +3070,7 @@ window.__ModuleLoader__.load({
 			const [allDbs, setAllDbs] = React.useState(null);
 			const [dbs, setDbs] = React.useState(saved ? (saved.databases || []).map(String) : (legacyDbs || []));
 			const [dbModes, setDbModes] = React.useState(saved ? { ...(saved.databaseModes || {}) } : {});
+			const [schemaModes, setSchemaModes] = React.useState(initScoped && saved && saved.schemaModes ? { ...saved.schemaModes } : {});
 			const [tbls, setTbls] = React.useState(initScoped && saved && saved.tables ? JSON.parse(JSON.stringify(saved.tables)) : {});
 			const [dateRules, setDateRules] = React.useState(initScoped && saved ? (saved.dateRules || []).map((r) => ({ ...r })) : []);
 			const [sampleRules, setSampleRules] = React.useState(initScoped && saved ? (saved.sampleRules || []).map((r) => ({ ...r })) : []);
@@ -3086,6 +3090,9 @@ window.__ModuleLoader__.load({
 			const entriesOf = (key) => (Array.isArray(tbls[key]) ? tbls[key] : []);
 			// 三层语义的库（pg/gaussdb/sqlserver）：schema 键（"db.schema"）存在时用它，否则回落到旧的库级清单
 			const entriesFor = (db, locator) => (Array.isArray(tbls[locator]) ? tbls[locator] : (locator !== db && Array.isArray(tbls[db]) ? tbls[db] : []));
+			// Схема отмечена, если у неё есть режим или legacy-список таблиц; по умолчанию отмеченная схема — full
+			const schemaOn = (db, locator) => schemaModes[locator] !== undefined || (locator !== db && Array.isArray(tbls[locator]) && tbls[locator].length > 0);
+			const schemaModeOf = (locator) => (schemaModes[locator] === "full" ? "full" : "partial");
 			const entryOf = (db, locator, table) => entriesFor(db, locator).find((e) => nameOf(e) === table);
 			const ruleOf = (db, table) => {
 				if (dateRules.some((r) => r.database === db && r.table === table)) return "date";
@@ -3113,6 +3120,11 @@ window.__ModuleLoader__.load({
 						delete next[db];
 						return next;
 					});
+					setSchemaModes((m) => {
+						const next = {};
+						for (const k of Object.keys(m)) if (!k.startsWith(db + ".")) next[k] = m[k];
+						return next;
+					});
 					setTbls((m) => {
 						const next = {};
 						for (const k of Object.keys(m)) if (k !== db && !k.startsWith(db + ".")) next[k] = m[k];
@@ -3132,6 +3144,30 @@ window.__ModuleLoader__.load({
 					setDateRules((cur) => cur.filter((r) => r.database !== db));
 					setSampleRules((cur) => cur.filter((r) => r.database !== db));
 				}
+			}
+			function patchSchemaMode(db, sc, mode) {
+				const loc = db + "." + sc;
+				setSchemaModes((m) => ({ ...m, [loc]: mode === "full" ? "full" : "partial" }));
+				if (mode === "full") {
+					const names = (Array.isArray(tbls[loc]) ? tbls[loc] : []).map(nameOf);
+					setTbls((m) => { const next = { ...m }; delete next[loc]; return next; });
+					setDateRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
+					setSampleRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
+					return;
+				}
+				void ensureTables(loc);
+			}
+			function toggleSchema(db, sc, on) {
+				const loc = db + "." + sc;
+				if (on) {
+					setSchemaModes((m) => ({ ...m, [loc]: "full" }));
+					return;
+				}
+				const names = (Array.isArray(tbls[loc]) ? tbls[loc] : []).map(nameOf);
+				setSchemaModes((m) => { const next = { ...m }; delete next[loc]; return next; });
+				setTbls((m) => { const next = { ...m }; delete next[loc]; return next; });
+				setDateRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
+				setSampleRules((cur) => cur.filter((r) => !(r.database === db && names.includes(r.table))));
 			}
 			function setTable(db, locator, table, on) {
 				setTbls((m) => {
@@ -3200,12 +3236,10 @@ window.__ModuleLoader__.load({
 					const data = await api("grant-schemas" + qs({ project: props.projectPath, connId: g.connId, database: db }));
 					const list = Array.isArray(data) ? data.map(String) : [];
 					setSchemasOf((m) => ({ ...m, [db]: list }));
-					setOpenSchemas((m) => {
-						const next = { ...m };
-						for (const s of list) if (next[db + "." + s] === undefined) next[db + "." + s] = true;
-						return next;
-					});
-					for (const s of list) void ensureTables(db + "." + s);
+					for (const s of list) {
+						const loc = db + "." + s;
+						if (schemaModes[loc] === "partial" || (schemaModes[loc] === undefined && Array.isArray(tbls[loc]))) void ensureTables(loc);
+					}
 				} catch (e) {
 					setSchemasOf((m) => { const next = { ...m }; delete next[db]; return next; });
 					setErr(String((e && e.message) || e));
@@ -3240,11 +3274,30 @@ window.__ModuleLoader__.load({
 				const dm = {};
 				for (const d of dbs) if (dbModes[d] === "partial") dm[d] = "partial";
 				if (Object.keys(dm).length) scope.databaseModes = dm;
+				const sm = {};
+				for (const k of Object.keys(schemaModes)) {
+					const dot = k.indexOf(".");
+					if (dot <= 0) continue;
+					const d = k.slice(0, dot);
+					if (dbModes[d] !== "partial" || !dbs.includes(d)) continue;
+					sm[k] = schemaModes[k] === "full" ? "full" : "partial";
+				}
+				if (hasSchemas) {
+					for (const d of dbs) {
+						if (dbModes[d] !== "partial") continue;
+						for (const k of Object.keys(tbls)) {
+							if (!k.startsWith(d + ".") || sm[k] !== undefined) continue;
+							if (Array.isArray(tbls[k]) && tbls[k].length) sm[k] = "partial";
+						}
+					}
+				}
+				if (Object.keys(sm).length) scope.schemaModes = sm;
 				const tt = {};
 				for (const d of dbs) {
 					if (dbModes[d] !== "partial") continue;
 					for (const k of Object.keys(tbls)) {
 						if (k !== d && !k.startsWith(d + ".")) continue;
+						if (hasSchemas && k !== d && schemaModes[k] === "full") continue;
 						const arr = Array.isArray(tbls[k]) ? tbls[k] : [];
 						if (arr.length) tt[k] = arr.map((e) => (modeOf(e) === "full" ? { name: nameOf(e), mode: "full" } : { name: nameOf(e) }));
 					}
@@ -3371,7 +3424,7 @@ window.__ModuleLoader__.load({
 						role: "group",
 						"aria-label": t("scopeDbMode", { db }),
 					},
-						[["full", t("scopeFull")], ["partial", t("scopeTables")]].map(([v, label]) => React.createElement("button", {
+						[["full", t("scopeFull")], ["partial", t("scopePartial")]].map(([v, label]) => React.createElement("button", {
 							key: v,
 							type: "button",
 							role: "radio",
@@ -3394,18 +3447,34 @@ window.__ModuleLoader__.load({
 									? React.createElement("div", { className: "dbt-muted" }, t("scopeNoSchemas"))
 									: schemasOf[db].map((sc) => {
 										const loc = db + "." + sc;
-										const expanded = openSchemas[loc] !== false;
-										return React.createElement("div", { key: loc, className: "dbt-scope-schema" },
-											React.createElement("button", {
-												type: "button",
-												className: "dbt-scope-schemahead",
-												"aria-expanded": expanded,
-												disabled: busy,
-												onClick: () => setOpenSchemas((m) => ({ ...m, [loc]: !expanded })),
+										const sOn = schemaOn(db, loc);
+										const sMode = schemaModeOf(loc);
+										const sKids = [
+											React.createElement("label", { key: "chk", className: "dbt-row", style: { gap: 6, cursor: "pointer", minHeight: 22, flexWrap: "nowrap" } },
+												React.createElement("input", { type: "checkbox", checked: sOn, disabled: busy, onChange: (e) => toggleSchema(db, sc, e.target.checked) }),
+												React.createElement("span", { className: "dbt-mono" }, sc)),
+										];
+										if (sOn) {
+											sKids.push(React.createElement("div", {
+												key: "mode",
+												className: "dbt-seg dbt-seg-sm dbt-seg-dbmode",
+												role: "group",
+												"aria-label": t("scopeSchemaMode", { schema: sc }),
 											},
-											React.createElement("span", { className: "dbt-arc", "aria-hidden": "true" }, expanded ? "▾" : "▸"),
-											React.createElement("span", { className: "dbt-mono" }, sc)),
-											expanded ? React.createElement("div", { className: "dbt-scope-schema-tbls" },
+												[["full", t("scopeFull")], ["partial", t("scopePartial")]].map(([v, label]) => React.createElement("button", {
+													key: v,
+													type: "button",
+													role: "radio",
+													"aria-checked": sMode === v,
+													className: sMode === v ? "active" : "",
+													disabled: busy,
+													onClick: () => patchSchemaMode(db, sc, v),
+												}, label))));
+										}
+										const sRow = React.createElement("div", { key: "row", className: "dbt-row dbt-scope-db dbt-scope-schema-row" }, sKids);
+										return React.createElement("div", { key: loc, className: "dbt-scope-schema" },
+											sRow,
+											sOn && sMode === "partial" ? React.createElement("div", { className: "dbt-scope-schema-tbls" },
 												tablesOf[loc] === undefined
 													? React.createElement("div", { className: "dbt-muted" }, t("scopeLoading"))
 													: (tablesOf[loc] || []).length === 0
@@ -6291,7 +6360,7 @@ window.__ModuleLoader__.load({
 
 		function apply(ctx) {
 			// 诊断锚点：把加载版本和未捕获错误留在 window 上，便于没有 DevTools 时排查
-			window.__dbt_diag = { version: "3.1.5", loadedAt: Date.now() };
+			window.__dbt_diag = { version: "3.1.6", loadedAt: Date.now() };
 			window.__dbt_err = window.__dbt_err || null;
 			if (!window.__dbt_errHooked && typeof window.addEventListener === "function") {
 				window.__dbt_errHooked = 1;

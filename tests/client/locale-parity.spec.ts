@@ -50,7 +50,7 @@ describe('паритет словарей панели', () => {
 	it('новые ключи редактирования диапазона есть во всех словарях', () => {
 		const scopeKeys = [
 			'scopeTitle', 'scopeAll', 'scopeScoped', 'scopeSummary', 'scopeHint',
-			'scopeTables', 'scopeDbMode', 'scopeTableMode', 'scopeRule',
+			'scopeTables', 'scopeDbMode', 'scopeSchemaMode', 'scopeTableMode', 'scopeRule',
 			'scopeRuleNone', 'scopeRuleDate', 'scopeRuleSample', 'scopeColumn',
 			'scopeDays', 'scopePartial', 'scopeFull', 'scopeSave', 'scopeCancel',
 			'scopeLoading', 'scopeNoSchemas',
