@@ -8,6 +8,8 @@ export type DbToolErrorCode =
   | 'UNAUTHORIZED_PROJECT'
   | 'READ_ONLY'
   | 'DATABASE_NOT_GRANTED'
+  /* 数据锁：语句/对象不在当前项目数据范围内 */
+  | 'DATA_DENIED'
   | 'NEEDS_CONFIRMATION'
   | 'INVALID_CHALLENGE'
   | 'NOT_FOUND'

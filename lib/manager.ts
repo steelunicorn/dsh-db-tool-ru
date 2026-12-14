@@ -48,6 +48,17 @@ import { decryptPayload, encryptPayload } from './store/export-crypto.js';
 import { startTransferTask, type TransferSnapshot, type TransferTask } from './transfer.js';
 import { DbToolError, type DbToolErrorCode } from './errors.js';
 import {
+  dateRuleFilters,
+  dbNameFromLocator,
+  schemaFromLocator,
+  scopeAllowsDatabase,
+  scopeAllowsTable,
+  statementScopeViolation,
+  tableDataMode,
+  tableLockMark,
+  type DataScope,
+} from './store/data-scope.js';
+import {
   DEFAULT_FILE_IO,
   normalizeExportFormat,
   normalizeFileIoOptions,
@@ -532,7 +543,11 @@ export class DbToolService {
     try {
       const result = await adapter.listDatabases();
       this.audit(access.key, connId, 'databases', 'listDatabases', 'none', false, true);
-      return filterDatabaseList(result, access.databases);
+      const allowed = filterDatabaseList(result, access.databases);
+      const scope = access.scope;
+      return scope !== undefined && scope.level === 'scoped'
+        ? allowed.filter((db) => scopeAllowsDatabase(scope, db))
+        : allowed;
     } catch (e) {
       this.audit(access.key, connId, 'databases', 'listDatabases', 'none', false, false, this.errText(e));
       throw this.toDriverError(e);
@@ -554,11 +569,20 @@ export class DbToolService {
   }
 
   async tables(projectPath: string | undefined, connId: string, database?: string): Promise<TableInfo[]> {
-    const { key, adapter } = await this.authorize(projectPath, connId, false, database);
+    const { key, adapter, scope } = await this.authorize(projectPath, connId, false, database);
+    const auditStmt = `TABLES${database ? ` @ ${database}` : ''}`;
+    const { db, schema } = this.requireInScope(scope, adapter.kind, key, connId, 'tables', database, undefined, auditStmt);
     try {
       const result = await adapter.listTables(database);
       this.audit(key, connId, 'tables', database ?? 'default', 'none', false, true);
-      return result;
+      if (scope === undefined || scope.level !== 'scoped') return result;
+      // 部分数据模式：锁外对象不出现在清单里；锁内对象按规则打标记（前端据此收紧翻页）
+      return result
+        .filter((t) => scopeAllowsTable(scope, db ?? this.defaultDbFor(connId, adapter.kind) ?? '', schema, t.name))
+        .map((t) => {
+          const mark = tableLockMark(scope, db ?? this.defaultDbFor(connId, adapter.kind) ?? '', schema, t.name);
+          return mark === undefined ? t : { ...t, locked: mark };
+        });
     } catch (e) {
       this.audit(key, connId, 'tables', database ?? 'default', 'none', false, false, this.errText(e));
       throw this.toDriverError(e);
@@ -579,8 +603,9 @@ export class DbToolService {
   ): Promise<TableSearchHit[]> {
     const kw = assertNonEmpty(keyword, 'keyword').trim();
     const cap = Math.max(1, Math.min(200, Math.floor(Number(limit) || 100)));
-    const { key, adapter, databases: allowed } = await this.authorize(projectPath, connId, false, database);
+    const { key, adapter, databases: allowed, scope } = await this.authorize(projectPath, connId, false, database);
     const auditStmt = `search "${kw.length > 100 ? kw.slice(0, 100) + '…' : kw}"${database ? ` @ ${database}` : ''}`;
+    this.requireInScope(scope, adapter.kind, key, connId, 'search_tables', database, undefined, auditStmt);
     try {
       let hits: TableSearchHit[];
       if (adapter.searchTables) {
@@ -625,6 +650,10 @@ export class DbToolService {
       } else {
         hits = [];
       }
+      if (scope !== undefined && scope.level === 'scoped') {
+        // 部分数据模式：跨库搜索只回锁内对象，避免借搜索枚举锁外表
+        hits = hits.filter((h) => scopeAllowsTable(scope, h.database, h.schema ?? undefined, h.name));
+      }
       this.audit(key, connId, 'search_tables', auditStmt, 'none', false, true, undefined, hits.length);
       return hits.slice(0, cap);
     } catch (e) {
@@ -635,7 +664,8 @@ export class DbToolService {
 
   /** 库内 schema 清单（仅 PG/GaussDB 等三层语义适配器实现；ro 即可）。 */
   async schemas(projectPath: string | undefined, connId: string, database?: string): Promise<string[]> {
-    const { key, adapter } = await this.authorize(projectPath, connId, false, database);
+    const { key, adapter, scope } = await this.authorize(projectPath, connId, false, database);
+    this.requireInScope(scope, adapter.kind, key, connId, 'schemas', database, undefined, `SCHEMAS${database ? ` @ ${database}` : ''}`);
     if (!adapter.listSchemas) return [];
     try {
       const result = await adapter.listSchemas(database);
@@ -649,7 +679,8 @@ export class DbToolService {
 
   async schema(projectPath: string | undefined, connId: string, table: string, database?: string): Promise<ColumnInfo[]> {
     const t = assertNonEmpty(table, 'table');
-    const { key, adapter } = await this.authorize(projectPath, connId, false, database);
+    const { key, adapter, scope } = await this.authorize(projectPath, connId, false, database);
+    this.requireInScope(scope, adapter.kind, key, connId, 'schema', database, t, `SCHEMA ${t}${database ? ` @ ${database}` : ''}`);
     try {
       const result = await adapter.describeTable(t, database);
       this.audit(key, connId, 'schema', t, 'none', false, true);
@@ -1209,7 +1240,7 @@ export class DbToolService {
     projectPath: string | undefined,
     connId: string,
     needWrite: boolean,
-  ): { key: string; mode: 'ro' | 'rw'; databases?: string[] } {
+  ): { key: string; mode: 'ro' | 'rw'; databases?: string[]; scope?: DataScope } {
     if (this.disposed) throw new DbToolError('INVALID_ARGUMENT', 'Service is shut down');
     if (!projectPath || projectPath.trim() === '') {
       throw new DbToolError('UNAUTHORIZED_PROJECT', 'Project path is empty: fill in the current project path at the top of the panel (or reopen the sidebar so the plugin resolves it automatically) before browsing or querying data');
@@ -1220,7 +1251,12 @@ export class DbToolService {
     if (needWrite && grant.mode === 'ro') {
       throw new DbToolError('READ_ONLY', 'This connection is read-only (ro) for the current project; write operations are refused');
     }
-    return { key, mode: grant.mode, databases: grant.databases };
+    return {
+      key,
+      mode: grant.mode,
+      ...(grant.databases !== undefined ? { databases: grant.databases } : {}),
+      ...(grant.dataScope !== undefined ? { scope: grant.dataScope } : {}),
+    };
   }
 
   /** 授权校验（模式 + 可选库白名单）+ 取（缓存的）适配器 */
@@ -1229,12 +1265,18 @@ export class DbToolService {
     connId: string,
     needWrite: boolean,
     database?: string,
-  ): Promise<{ key: string; mode: 'ro' | 'rw'; adapter: DatabaseAdapter; databases?: string[] }> {
+  ): Promise<{ key: string; mode: 'ro' | 'rw'; adapter: DatabaseAdapter; databases?: string[]; scope?: DataScope }> {
     const access = this.accessFor(projectPath, connId, needWrite);
     // 库白名单判定放在 ro 判定之后：只读连接上的写操作仍以 READ_ONLY 优先报出
     this.assertDatabaseAllowed(access.databases, connId, database);
     const adapter = await this.adapterFor(connId, access.mode);
-    return { key: access.key, mode: access.mode, adapter, databases: access.databases };
+    return {
+      key: access.key,
+      mode: access.mode,
+      adapter,
+      ...(access.databases !== undefined ? { databases: access.databases } : {}),
+      ...(access.scope !== undefined ? { scope: access.scope } : {}),
+    };
   }
 
   /**
@@ -1277,6 +1319,96 @@ export class DbToolService {
     const grant = this.store.grants.resolve(key, connId);
     if (!grant) throw new DbToolError('UNAUTHORIZED_PROJECT', `Project is not granted this connection: ${connId}`);
     this.assertDatabaseAllowed(grant.databases, connId, database);
+  }
+
+  /* -- 数据锁（dataScope）内部 -- */
+
+  /** 连接默认上下文（数据锁定位用）：pg/mysql/sqlserver/mongo 取 meta.database，oracle/dmdb 取登录用户（= 默认 owner） */
+  private defaultDbFor(connId: string, kind: DbKind): string | undefined {
+    const meta = this.store.connections.get(connId);
+    if (!meta) return undefined;
+    if (kind === 'oracle' || kind === 'dmdb') return meta.user;
+    // URL 模式的库名不在 meta 上（明文 URL 只在 secrets 里），需从解析后的连接取；
+    // 否则锁内 URL 连接会被判成「没有默认库」，全部读取被拒
+    return meta.database ?? this.urlDatabase(connId);
+  }
+
+  /** URL 模式连接的库名（安全取用：值来自解密后的 URL，仅用于定位，不外泄） */
+  private urlDatabase(connId: string): string | undefined {
+    try {
+      const rc = this.store.connections.testTarget(connId);
+      if (rc.url === undefined) return undefined;
+      const path = decodeURIComponent(new URL(rc.url).pathname).replace(/^\/+/, '').trim();
+      return path === '' ? undefined : path;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 连接默认 schema（数据锁语句级判定用）：pg/gaussdb 取 fields.schema（缺省 public），sqlserver 缺省 dbo；其余 kind 无 schema 层 */
+  private defaultSchemaFor(connId: string, kind: DbKind): string | undefined {
+    if (kind !== 'postgresql' && kind !== 'gaussdb' && kind !== 'sqlserver') return undefined;
+    if (kind === 'sqlserver') return 'dbo';
+    const fields = this.requireConn(connId).fields;
+    const schema = fields?.['schema'];
+    return typeof schema === 'string' && schema.trim() !== '' ? schema.trim() : 'public';
+  }
+
+  /** 数据锁拒绝的统一出口：先审计一条 ok:false，再抛 DATA_DENIED（HTTP/工具层透传 code） */
+  private denyLocked(projectKey: string, connId: string, action: string, statement: string, reason: string): never {
+    this.audit(projectKey, connId, action, statement.length > 200 ? statement.slice(0, 200) + '…' : statement, 'none', false, false, reason);
+    throw new DbToolError('DATA_DENIED', reason);
+  }
+
+  /**
+   * 数据锁对象定位校验（元数据/预览路径）：database 参数经定位串解析，无法定位或
+   * 不在白名单即拒绝并审计。返回解析出的库名与 schema 名（scoped 未配置时为 undefined）。
+   */
+  private requireInScope(
+    scope: DataScope | undefined,
+    kind: DbKind,
+    projectKey: string,
+    connId: string,
+    action: string,
+    database: string | undefined,
+    table: string | undefined,
+    statement: string,
+  ): { db: string | undefined; schema: string | undefined } {
+    if (scope === undefined || scope.level !== 'scoped') return { db: undefined, schema: undefined };
+    const db = dbNameFromLocator(kind, database, this.defaultDbFor(connId, kind));
+    if (db === undefined) {
+      this.denyLocked(projectKey, connId, action, statement, 'The data scope is configured but this connection has no default database: specify the database explicitly (or store a default database on the connection)');
+    }
+    if (!scopeAllowsDatabase(scope, db)) {
+      this.denyLocked(projectKey, connId, action, statement, `Data scope: database "${db}" is outside the range allowed for the current project`);
+    }
+    const schema = schemaFromLocator(kind, database);
+    if (table !== undefined && !scopeAllowsTable(scope, db, schema, table)) {
+      this.denyLocked(projectKey, connId, action, statement, `Data scope: table "${table}" is outside the range allowed for the current project`);
+    }
+    return { db, schema };
+  }
+
+  /** 语句级数据锁校验（query/execute/preview 共用；undefined 表示未开锁） */
+  private assertStatementScope(
+    scope: DataScope | undefined,
+    kind: DbKind,
+    projectKey: string,
+    connId: string,
+    action: string,
+    statement: string,
+    database: string | undefined,
+  ): void {
+    if (scope === undefined || scope.level !== 'scoped') return;
+    const reason = statementScopeViolation(
+      kind,
+      scope,
+      statement,
+      database,
+      this.defaultDbFor(connId, kind),
+      this.defaultSchemaFor(connId, kind),
+    );
+    if (reason !== undefined) this.denyLocked(projectKey, connId, action, statement, reason);
   }
 
   /** 关闭指定连接的全部缓存适配器（mode 变更/凭证变更/删除时） */
@@ -1560,6 +1692,20 @@ export class DbToolService {
       dstDb ? ` target=${locSeg(dstDb, dstSchema)}` : '',
     ].join('');
     const statement = `Data transfer ${source.meta.kind}(${source.meta.id}) → ${target.meta.kind}(${target.meta.id}) tables[${tables.join(', ')}] mode=${writeMode}${locPart}`;
+    // 数据锁：锁内连接不能作为传输源（整表读无法按行约束）；目标侧只允许锁内表
+    const srcScope = this.store.grants.resolve(srcKey, input.sourceConnId)?.dataScope;
+    if (srcScope !== undefined && srcScope.level === 'scoped') {
+      this.denyLocked(srcKey, input.sourceConnId, 'transfer', statement, 'Data scope: this connection is data-scoped and cannot be a transfer source (whole-table reads cannot be row-restricted); clear its data scope or transfer from an unrestricted connection');
+    }
+    const dstScope = this.store.grants.resolve(dstKey, input.targetConnId)?.dataScope;
+    if (dstScope !== undefined && dstScope.level === 'scoped') {
+      const tdb = dstDb ?? this.defaultDbFor(input.targetConnId, target.meta.kind);
+      const tschema = dstSchema ?? this.defaultSchemaFor(input.targetConnId, target.meta.kind);
+      const blocked = tables.find((t) => !scopeAllowsTable(dstScope, tdb ?? '', tschema, t));
+      if (blocked !== undefined) {
+        this.denyLocked(dstKey, input.targetConnId, 'transfer', statement, `Data scope: table "${blocked}" is outside the range allowed for the current project`);
+      }
+    }
 
     // 危险操作确认（批量建表+写入，对齐 runGuarded 的 danger 分支语义）
     const scope: ChallengeScope = { connId: input.targetConnId, projectKey: dstKey };
@@ -1746,8 +1892,10 @@ export class DbToolService {
     if (args.params !== undefined && !Array.isArray(args.params)) {
       throw new DbToolError('INVALID_ARGUMENT', 'params must be an array (bound parameters)');
     }
-    const { key, adapter } = await this.authorize(projectPath, connId, op === 'execute', database);
+    const { key, adapter, scope } = await this.authorize(projectPath, connId, op === 'execute', database);
     const kind = adapter.kind;
+    // 数据锁语句级闸门：放在确认之前——锁外语句直接拒绝，不给「确认后仍失败」的错觉
+    this.assertStatementScope(scope, kind, key, connId, op, statement, database);
     const verdict = classifyStatement(kind, statement, op);
 
     if (verdict.level === 'danger') {

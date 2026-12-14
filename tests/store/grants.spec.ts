@@ -244,7 +244,7 @@ describe('GrantStore', () => {
 
     it('rejects invalid shapes instead of silently fixing them', () => {
       expect(() => store.grants.grant(p1, 'conn-a', 'ro', { dataScope: { level: 'x' } })).toThrow(/level/);
-      expect(() => store.grants.grant(p1, 'conn-a', 'ro', { dataScope: { level: 'scoped', databases: [42] } })).toThrow(/数组/);
+      expect(() => store.grants.grant(p1, 'conn-a', 'ro', { dataScope: { level: 'scoped', databases: [42] } })).toThrow(/must be an array/);
     });
 
     it('rejects db.schema keys on connections without a schema level', () => {

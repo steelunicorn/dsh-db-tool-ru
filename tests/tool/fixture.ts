@@ -36,6 +36,8 @@ export interface FakeAdapterOptions {
   searchRows?: NonNullable<DatabaseAdapter['searchRows']>;
   /** 不传则适配器无 filterRows（验证字段筛选的未实现路径，KV 型 Redis 同形） */
   filterRows?: NonNullable<DatabaseAdapter['filterRows']>;
+  /** 不传则适配器只回一张 users 表（数据锁过滤用例需要多表） */
+  listTables?: NonNullable<DatabaseAdapter['listTables']>;
 }
 
 /** 内存假适配器（mysql 语义） */
@@ -56,7 +58,7 @@ export function fakeAdapter(opts?: FakeAdapterOptions): DatabaseAdapter {
       (async (statement): Promise<ExecResult> => ({ affectedRows: 1, message: `已执行: ${statement}` })),
     listDatabases: async () => ['app', 'test'],
     listSchemas: async () => ['public', 'app'],
-    listTables: async (): Promise<TableInfo[]> => [{ name: 'users', type: 'TABLE' }],
+    listTables: opts?.listTables ?? (async (): Promise<TableInfo[]> => [{ name: 'users', type: 'TABLE' }]),
     describeTable: async (): Promise<ColumnInfo[]> => [
       { name: 'id', dataType: 'int', nullable: false, key: 'PRI' },
     ],

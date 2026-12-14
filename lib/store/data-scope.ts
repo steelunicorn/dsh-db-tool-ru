@@ -86,11 +86,11 @@ function isMode(v: unknown): v is DataMode {
 }
 
 function dedupeTrim(list: unknown, label: string, cap: number): string[] {
-  if (!Array.isArray(list)) throw new Error(`${label}必须是字符串数组`);
-  if (list.length > cap) throw new Error(`${label}超过 ${cap} 项上限`);
+  if (!Array.isArray(list)) throw new Error(`${label} must be an array of strings`);
+  if (list.length > cap) throw new Error(`${label} exceeds the limit of ${cap} entries`);
   const out: string[] = [];
   for (const item of list) {
-    if (!isStr(item)) throw new Error(`${label}必须是字符串数组`);
+    if (!isStr(item)) throw new Error(`${label} must be an array of strings`);
     const s = item.trim();
     if (!out.includes(s)) out.push(s);
   }
@@ -102,8 +102,8 @@ function dedupeTrim(list: unknown, label: string, cap: number): string[] {
  * mode 缺省不落字段（partial 为全局缺省）；非法 mode 直接抛错，绝不静默修正。
  */
 function dedupeTableEntries(list: unknown, label: string, cap: number): TableScopeEntry[] {
-  if (!Array.isArray(list)) throw new Error(`${label}必须是字符串或 {name, mode} 对象数组`);
-  if (list.length > cap) throw new Error(`${label}超过 ${cap} 项上限`);
+  if (!Array.isArray(list)) throw new Error(`${label} must be an array of strings or {name, mode} objects`);
+  if (list.length > cap) throw new Error(`${label} exceeds the limit of ${cap} entries`);
   const out: TableScopeEntry[] = [];
   for (const item of list) {
     let name: string;
@@ -112,14 +112,14 @@ function dedupeTableEntries(list: unknown, label: string, cap: number): TableSco
       name = item.trim();
     } else if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
       const rec = item as Record<string, unknown>;
-      if (!isStr(rec['name'])) throw new Error(`${label}条目缺少 name`);
+      if (!isStr(rec['name'])) throw new Error(`${label} entry is missing name`);
       name = rec['name'].trim();
       if (rec['mode'] !== undefined && rec['mode'] !== null) {
-        if (!isMode(rec['mode'])) throw new Error(`${label}条目 mode 必须是 full 或 partial`);
+        if (!isMode(rec['mode'])) throw new Error(`${label} entry mode must be "full" or "partial"`);
         mode = rec['mode'];
       }
     } else {
-      throw new Error(`${label}必须是字符串或 {name, mode} 对象数组`);
+      throw new Error(`${label} must be an array of strings or {name, mode} objects`);
     }
     if (out.some((e) => e.name === name)) continue;
     out.push(mode !== undefined ? { name, mode } : { name });
@@ -130,14 +130,14 @@ function dedupeTableEntries(list: unknown, label: string, cap: number): TableSco
 /** 库/schema 级读取模式归一：值只允许 full/partial，键集上限随 databases */
 function dedupeModes(raw: unknown, label: string, cap: number): Record<string, DataMode> | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${label}必须是对象`);
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${label} must be an object`);
   const keys = Object.keys(raw as Record<string, unknown>);
-  if (keys.length > cap) throw new Error(`${label}超过 ${cap} 个键上限`);
+  if (keys.length > cap) throw new Error(`${label} exceeds the limit of ${cap} keys`);
   const out: Record<string, DataMode> = {};
   for (const k of keys) {
-    if (!isStr(k)) throw new Error(`${label}的键必须是字符串`);
+    if (!isStr(k)) throw new Error(`${label} keys must be strings`);
     const v = (raw as Record<string, unknown>)[k];
-    if (!isMode(v)) throw new Error(`${label}["${k}"] 必须是 full 或 partial`);
+    if (!isMode(v)) throw new Error(`${label}["${k}"] must be "full" or "partial"`);
     out[k] = v;
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -148,9 +148,9 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}([T\s]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]
 
 function dateBound(v: unknown, label: string): string | undefined {
   if (v === undefined || v === null || v === '') return undefined;
-  if (!isStr(v)) throw new Error(`日期规则${label}必须是字符串`);
+  if (!isStr(v)) throw new Error(`date rule ${label} must be a string`);
   const s = v.trim();
-  if (!ISO_DATE_RE.test(s)) throw new Error(`日期规则${label}必须是 ISO 日期（YYYY-MM-DD 或日期时间）`);
+  if (!ISO_DATE_RE.test(s)) throw new Error(`date rule ${label} must be an ISO date (YYYY-MM-DD or a date-time)`);
   return s;
 }
 
@@ -163,11 +163,11 @@ function dateBound(v: unknown, label: string): string | undefined {
  * （在 mysql/mongo 上这类键不可见也不生效，属配置事故）。kind 未知（undefined）时不检查。
  */
 export function normalizeDataScope(input: unknown, schemaCapable?: boolean): DataScope {
-  if (input === undefined || input === null) throw new Error('dataScope 不能为空');
-  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('dataScope 必须是对象');
+  if (input === undefined || input === null) throw new Error('dataScope cannot be empty');
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('dataScope must be an object');
   const rec = input as Record<string, unknown>;
   const level = rec['level'];
-  if (level !== 'all' && level !== 'scoped') throw new Error('dataScope.level 必须是 all 或 scoped');
+  if (level !== 'all' && level !== 'scoped') throw new Error('dataScope.level must be "all" or "scoped"');
   if (level === 'all') return { level: 'all', databases: [] };
 
   const databases = dedupeTrim(rec['databases'], 'dataScope.databases', MAX_SCOPE_DATABASES);
@@ -176,19 +176,19 @@ export function normalizeDataScope(input: unknown, schemaCapable?: boolean): Dat
   const databaseModes = dedupeModes(rec['databaseModes'], 'dataScope.databaseModes', MAX_SCOPE_DATABASES);
   if (databaseModes !== undefined) {
     for (const db of Object.keys(databaseModes)) {
-      if (!databases.includes(db)) throw new Error(`dataScope.databaseModes 含未授权库 "${db}"（库须先列入 databases）`);
+      if (!databases.includes(db)) throw new Error(`dataScope.databaseModes references a database not in databases: "${db}"`);
     }
   }
 
   // schema 级读取模式：键必须是 "db.schema"（含点号），db 段须在 databases 内
   const schemaModes = dedupeModes(rec['schemaModes'], 'dataScope.schemaModes', MAX_SCOPE_DATABASES);
   if (schemaModes !== undefined) {
-    if (schemaCapable === false) throw new Error('dataScope.schemaModes 仅支持带 schema 层的连接（postgresql/gaussdb/sqlserver）');
+    if (schemaCapable === false) throw new Error('dataScope.schemaModes is only supported for engines with a schema layer (postgresql/gaussdb/sqlserver)');
     for (const key of Object.keys(schemaModes)) {
       const dot = key.indexOf('.');
-      if (dot <= 0 || dot === key.length - 1) throw new Error(`dataScope.schemaModes 的键必须是 "db.schema" 形态：${key}`);
+      if (dot <= 0 || dot === key.length - 1) throw new Error(`dataScope.schemaModes keys must use the "db.schema" form: ${key}`);
       if (!databases.includes(key.slice(0, dot))) {
-        throw new Error(`dataScope.schemaModes 含未授权库 "${key.slice(0, dot)}"（库须先列入 databases）`);
+        throw new Error(`dataScope.schemaModes references a database not in databases: "${key.slice(0, dot)}"`);
       }
     }
   }
@@ -197,20 +197,20 @@ export function normalizeDataScope(input: unknown, schemaCapable?: boolean): Dat
   let tables: Record<string, TableScopeEntry[]> | undefined;
   const tablesRaw = rec['tables'];
   if (tablesRaw !== undefined && tablesRaw !== null) {
-    if (typeof tablesRaw !== 'object' || Array.isArray(tablesRaw)) throw new Error('dataScope.tables 必须是对象');
+    if (typeof tablesRaw !== 'object' || Array.isArray(tablesRaw)) throw new Error('dataScope.tables must be an object');
     tables = {};
     const keys = Object.keys(tablesRaw as Record<string, unknown>);
-    if (keys.length > MAX_SCOPE_DATABASES) throw new Error(`dataScope.tables 超过 ${MAX_SCOPE_DATABASES} 个库上限`);
+    if (keys.length > MAX_SCOPE_DATABASES) throw new Error(`dataScope.tables exceeds the limit of ${MAX_SCOPE_DATABASES} databases`);
     for (const key of keys) {
-      if (!isStr(key)) throw new Error('dataScope.tables 的键必须是库名或 "db.schema"');
+      if (!isStr(key)) throw new Error('dataScope.tables keys must be a database name or "db.schema"');
       const dot = key.indexOf('.');
-      if (dot === 0 || dot === key.length - 1) throw new Error(`dataScope.tables 的键必须是 "db.schema" 形态：${key}`);
-      const list = dedupeTableEntries((tablesRaw as Record<string, unknown>)[key], 'dataScope.tables 值', MAX_SCOPE_TABLES_PER_DB);
-      if (list.length === 0) throw new Error(`dataScope.tables["${key}"] 不能为空数组（删除该键即整库可见）`);
+      if (dot === 0 || dot === key.length - 1) throw new Error(`dataScope.tables keys must use the "db.schema" form: ${key}`);
+      const list = dedupeTableEntries((tablesRaw as Record<string, unknown>)[key], 'dataScope.tables value', MAX_SCOPE_TABLES_PER_DB);
+      if (list.length === 0) throw new Error(`dataScope.tables["${key}"] cannot be an empty array (delete the key to make the whole database visible)`);
       const dbPart = dot >= 0 ? key.slice(0, dot) : key;
-      if (!databases.includes(dbPart)) throw new Error(`dataScope.tables 含未授权库 "${dbPart}"（库须先列入 databases）`);
+      if (!databases.includes(dbPart)) throw new Error(`dataScope.tables references a database not in databases: "${dbPart}"`);
       if (dot >= 0 && schemaCapable === false) {
-        throw new Error(`dataScope.tables 键 "${key}" 带 schema 段：该连接类型无 schema 层，请直接用库名 "${dbPart}"`);
+        throw new Error(`dataScope.tables key "${key}" carries a schema segment: this engine has no schema layer, use the database name "${dbPart}"`);
       }
       tables[key] = list;
     }
@@ -221,7 +221,7 @@ export function normalizeDataScope(input: unknown, schemaCapable?: boolean): Dat
   const sampleRules: SampleRule[] = [];
   const ruleCount = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
   if (ruleCount(rec['dateRules']) + ruleCount(rec['sampleRules']) > MAX_SCOPE_RULES) {
-    throw new Error(`dataScope 规则总数超过 ${MAX_SCOPE_RULES} 条上限`);
+    throw new Error(`dataScope rule count exceeds the limit of ${MAX_SCOPE_RULES}`);
   }
   const seen = new Set<string>();
   // 规则目标是 schema 盲匹配（r.database + r.table 裸名）：库级清单与该库全部 schema 键的清单并集内可见即可
@@ -231,40 +231,40 @@ export function normalizeDataScope(input: unknown, schemaCapable?: boolean): Dat
     return Object.keys(tables).some((k) => k.startsWith(`${db}.`) && tables![k]!.some((e) => e.name === table));
   };
   const checkRuleTarget = (db: string, table: string): void => {
-    if (!databases.includes(db)) throw new Error(`规则目标库 "${db}" 未列入 databases`);
+    if (!databases.includes(db)) throw new Error(`rule target database "${db}" is not listed in databases`);
     if (!ruleTargetVisible(db, table)) {
-      throw new Error(`规则目标表 "${db}.${table}" 不在表白名单内`);
+      throw new Error(`rule target table "${db}.${table}" is not in the table whitelist`);
     }
     // 显式 full 与行级规则同级矛盾：规则必胜（partial），配置必须如实表达，拒绝静默降级
     const fullEntry = tables !== undefined && (tables[db]?.some((e) => e.name === table && e.mode === 'full') ||
       Object.keys(tables).some((k) => k.startsWith(`${db}.`) && tables![k]!.some((e) => e.name === table && e.mode === 'full')));
-    if (fullEntry) throw new Error(`规则目标表 "${db}.${table}" 已配置为全部数据（mode:full），与日期/抽样规则矛盾`);
+    if (fullEntry) throw new Error(`rule target table "${db}.${table}" is configured as full data (mode: full), which contradicts a date/sample rule`);
     const key = `${db}.${table}`;
-    if (seen.has(key)) throw new Error(`表 "${key}" 配置了重复规则（日期/抽样每表一条）`);
+    if (seen.has(key)) throw new Error(`table "${key}" has duplicate rules (one date/sample rule per table)`);
     seen.add(key);
   };
   if (rec['dateRules'] !== undefined && rec['dateRules'] !== null) {
-    if (!Array.isArray(rec['dateRules'])) throw new Error('dataScope.dateRules 必须是数组');
+    if (!Array.isArray(rec['dateRules'])) throw new Error('dataScope.dateRules must be an array');
     for (const raw of rec['dateRules']) {
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('日期规则必须是对象');
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('a date rule must be an object');
       const r = raw as Record<string, unknown>;
       if (!isStr(r['database']) || !isStr(r['table']) || !isStr(r['column'])) {
-        throw new Error('日期规则必须有 database/table/column');
+        throw new Error('a date rule requires database/table/column');
       }
       const daysRaw = r['days'];
       let days: number | undefined;
       if (daysRaw !== undefined && daysRaw !== null && daysRaw !== '') {
         const n = Number(daysRaw);
-        if (!Number.isInteger(n) || n <= 0 || n > 36500) throw new Error('日期规则 days 必须是 1..36500 的整数');
+        if (!Number.isInteger(n) || n <= 0 || n > 36500) throw new Error('date rule days must be an integer within 1..36500');
         days = n;
       }
       const from = dateBound(r['from'], 'from');
       const to = dateBound(r['to'], 'to');
       if (days === undefined && from === undefined && to === undefined) {
-        throw new Error('日期规则必须提供 days（滚动窗口）或 from/to（绝对区间）');
+        throw new Error('a date rule needs either days (rolling window) or from/to (absolute range)');
       }
       if (days !== undefined && (from !== undefined || to !== undefined)) {
-        throw new Error('日期规则 days 与 from/to 二选一');
+        throw new Error('a date rule takes days or from/to, not both');
       }
       const rule: DateRule = {
         database: r['database'].trim(),
@@ -279,11 +279,11 @@ export function normalizeDataScope(input: unknown, schemaCapable?: boolean): Dat
     }
   }
   if (rec['sampleRules'] !== undefined && rec['sampleRules'] !== null) {
-    if (!Array.isArray(rec['sampleRules'])) throw new Error('dataScope.sampleRules 必须是数组');
+    if (!Array.isArray(rec['sampleRules'])) throw new Error('dataScope.sampleRules must be an array');
     for (const raw of rec['sampleRules']) {
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('抽样规则必须是对象');
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('a sample rule must be an object');
       const r = raw as Record<string, unknown>;
-      if (!isStr(r['database']) || !isStr(r['table'])) throw new Error('抽样规则必须有 database/table');
+      if (!isStr(r['database']) || !isStr(r['table'])) throw new Error('a sample rule requires database/table');
       const rule: SampleRule = { database: r['database'].trim(), table: r['table'].trim() };
       checkRuleTarget(rule.database, rule.table);
       sampleRules.push(rule);
@@ -718,14 +718,14 @@ export function statementScopeViolation(
 ): string | undefined {
   if (scope === undefined || scope.level !== 'scoped') return undefined;
 
-  if (kind === 'redis') return '该连接为 Redis 类型，不支持数据锁的部分数据模式';
+  if (kind === 'redis') return 'This connection is Redis: the partial data scope mode is not supported';
 
   const routedDb = dbNameFromLocator(kind, databaseParam, defaultDb);
   if (routedDb === undefined) {
-    return '数据锁连接未配置默认库：请显式指定 database 参数（或在连接中使用分字段方式保存默认库）后再执行';
+    return 'Data scope is enabled but this connection has no default database: pass an explicit database parameter (or store a default database on the connection) before running statements';
   }
   if (!scopeAllowsDatabase(scope, routedDb)) {
-    return `数据锁：库 "${routedDb}" 不在当前项目数据范围内`;
+    return `Data scope: database "${routedDb}" is outside the range allowed for the current project`;
   }
 
   if (kind === 'mongodb') return mongoScopeViolation(scope, statement, routedDb);
@@ -733,33 +733,33 @@ export function statementScopeViolation(
   const locatorSchema = schemaFromLocator(kind, databaseParam);
   const { head, tables, databases, remoteAccess, procCall } = extractSqlTargets(statement);
   if (SQL_DENIED_HEADS.has(head)) {
-    return '数据锁：结构直查（SHOW/DESC/TABLE）在部分数据模式下不可用，请使用 schema 浏览（已按数据范围过滤）';
+    return 'Data scope: structural shortcuts (SHOW/DESC/TABLE) are unavailable in partial mode; use the schema browser (already filtered by the data scope)';
   }
   if (remoteAccess) {
-    return '数据锁：跨库/外部数据源访问通道（OPENQUERY/OPENROWSET/dblink 等）在部分数据模式下不可用';
+    return 'Data scope: cross-database and external-source channels (OPENQUERY/OPENROWSET/dblink, …) are unavailable in partial mode';
   }
   if (procCall) {
-    return '数据锁：存储过程调用在部分数据模式下不可用（过程体可访问任意对象）';
+    return 'Data scope: stored procedure calls are unavailable in partial mode (a procedure body can reach any object)';
   }
   for (const db of databases) {
-    if (!scopeAllowsDatabase(scope, db)) return `数据锁：库 "${db}" 不在当前项目数据范围内`;
+    if (!scopeAllowsDatabase(scope, db)) return `Data scope: database "${db}" is outside the range allowed for the current project`;
   }
   for (const target of tables) {
     const { db, schema, table } = resolveTarget(kind, target, routedDb, locatorSchema, defaultSchema);
     if (!scopeAllowsTable(scope, db, schema, table)) {
-      return `数据锁：表 "${target}" 不在当前项目数据范围内`;
+      return `Data scope: table "${target}" is outside the range allowed for the current project`;
     }
     // 锁规则表（日期窗口/随机抽样）：任意形态的自由 SQL 一律拒绝（行级规则无法可靠注入
     // 任意语句），读取走结构化浏览路径（preview 自动叠加窗口/按天冻结抽样）
     if (tableLockKind(scope, db, table) !== undefined) {
-      return `数据锁：表 "${target}" 受日期/抽样规则约束，自由 SQL 不可用，请使用数据浏览读取`;
+      return `Data scope: table "${target}" is bound to a date/sample rule; free-form SQL is unavailable, read it through data browsing`;
     }
     // 部分数据表（cap）：SELECT/WITH 的单条语句读取行数无法静态约束（LIMIT/OFFSET 由调用方
     // 任意指定 = 整表枚举通道），读取一律走数据浏览（preview/字段筛选单次 ≤50 行、无翻页）；
     // 「全部数据」表（tableDataMode = full）读取放开：整表读取本就是授权范围。
     // 写语句（网格行内编辑/控制台写）不读取行，两种模式都放行
     if (SQL_READ_STATEMENT_HEADS.has(head) && tableDataMode(scope, db, schema, table) !== 'full') {
-      return `数据锁：表 "${target}" 为部分数据（行级受限），自由 SQL 读取不可用，请使用数据浏览读取（「全部数据」表可自由读取）`;
+      return `Data scope: table "${target}" is partial (row-limited); free-form SQL reads are unavailable, read it through data browsing (tables marked "full" stay readable)`;
     }
   }
   return undefined;
@@ -771,30 +771,30 @@ function mongoScopeViolation(scope: DataScope, statement: string, routedDb: stri
   try {
     parsed = JSON.parse(statement);
   } catch {
-    return '数据锁：MongoDB 命令不是合法 JSON 对象，按越权处理';
+    return 'Data scope: the MongoDB command is not a valid JSON object; treated as out of scope';
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return '数据锁：MongoDB 命令必须是 JSON 对象';
+    return 'Data scope: the MongoDB command must be a JSON object';
   }
   const rec = parsed as Record<string, unknown>;
   const op = Object.keys(rec)[0] ?? '';
-  if (op === '') return '数据锁：MongoDB 命令缺少操作名';
+  if (op === '') return 'Data scope: the MongoDB command has no operation name';
   const value = rec[op];
   const coll = typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
   if (!MONGO_COLL_READ_OPS.has(op) && !MONGO_COLL_WRITE_OPS.has(op)) {
-    return `数据锁：MongoDB 操作 ${op} 在部分数据模式下不可用（聚合/元数据枚举/管理命令 fail-closed）`;
+    return `Data scope: MongoDB operation ${op} is unavailable in partial mode (aggregation/metadata enumeration/admin commands fail closed)`;
   }
-  if (coll === undefined) return `数据锁：MongoDB 操作 ${op} 缺少集合名，按越权处理`;
+  if (coll === undefined) return `Data scope: MongoDB operation ${op} has no collection name; treated as out of scope`;
   if (!scopeAllowsTable(scope, routedDb, undefined, coll)) {
-    return `数据锁：集合 "${routedDb}.${coll}" 不在当前项目数据范围内`;
+    return `Data scope: collection "${routedDb}.${coll}" is outside the range allowed for the current project`;
   }
   if (tableLockKind(scope, routedDb, coll) !== undefined) {
-    return `数据锁：集合 "${routedDb}.${coll}" 受日期/抽样规则约束，自由查询不可用，请使用数据浏览读取`;
+    return `Data scope: collection "${routedDb}.${coll}" is bound to a date/sample rule; free-form queries are unavailable, read it through data browsing`;
   }
   // cap 集合：读取命令（find/count/distinct 的 limit/skip 可整表枚举、count 泄露总数）
   // → 引导数据浏览；full 集合（全部数据）读取放开；写命令（updateOne 等，网格行内编辑通道）放行
   if (MONGO_COLL_READ_OPS.has(op) && tableDataMode(scope, routedDb, undefined, coll) !== 'full') {
-    return `数据锁：集合 "${routedDb}.${coll}" 为部分数据（行级受限），读取命令不可用，请使用数据浏览读取（「全部数据」集合可自由读取）`;
+    return `Data scope: collection "${routedDb}.${coll}" is partial (row-limited); read commands are unavailable, read it through data browsing (collections marked "full" stay readable)`;
   }
   return undefined;
 }
