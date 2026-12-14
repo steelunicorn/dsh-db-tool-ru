@@ -2470,7 +2470,7 @@ var require_utils = __commonJS({
   "node_modules/mongodb/lib/utils.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.kDispose = exports2.randomBytes = exports2.COSMOS_DB_MSG = exports2.DOCUMENT_DB_MSG = exports2.COSMOS_DB_CHECK = exports2.DOCUMENT_DB_CHECK = exports2.MONGODB_WARNING_CODE = exports2.DEFAULT_PK_FACTORY = exports2.HostAddress = exports2.BufferPool = exports2.List = exports2.MongoDBCollectionNamespace = exports2.MongoDBNamespace = void 0;
+    exports2.kDispose = exports2.randomBytes = exports2.COSMOS_DB_MSG = exports2.DOCUMENT_DB_MSG = exports2.COSMOS_DB_CHECK = exports2.DOCUMENT_DB_CHECK = exports2.DriverStringUtils = exports2.MONGODB_WARNING_CODE = exports2.DEFAULT_PK_FACTORY = exports2.HostAddress = exports2.BufferPool = exports2.List = exports2.MongoDBCollectionNamespace = exports2.MongoDBNamespace = void 0;
     exports2.isUint8Array = isUint8Array;
     exports2.hostMatchesWildcards = hostMatchesWildcards;
     exports2.normalizeHintField = normalizeHintField;
@@ -2526,6 +2526,7 @@ var require_utils = __commonJS({
     var fs_1 = require("fs");
     var http = require("http");
     var process = require("process");
+    var string_decoder_1 = require("string_decoder");
     var timers_1 = require("timers");
     var url_1 = require("url");
     var bson_1 = require_bson();
@@ -3165,6 +3166,23 @@ var require_utils = __commonJS({
       const parsedInt = parseInteger(value);
       return parsedInt != null && parsedInt >= 0 ? parsedInt : null;
     }
+    exports2.DriverStringUtils = {
+      /**
+       * Truncates a string to a specified byte length. Multi-byte characters which are split by the byte truncation
+       * are considered, ensuring incomplete multi-byte characters are omitted from the result entirely.
+       * @throws MongoRuntimeError on a malformed limit
+       */
+      truncateStringBytes(str, limit) {
+        if (!Number.isInteger(limit) || limit < 0) {
+          throw new error_1.MongoRuntimeError("provided limit must be a non-negative integer");
+        }
+        const buf = new TextEncoder().encode(str);
+        if (buf.length <= limit)
+          return str;
+        const decoder = new string_decoder_1.StringDecoder("utf8");
+        return decoder.write(buf.subarray(0, limit));
+      }
+    };
     function checkParentDomainMatch(normalizedAddress, srvHost) {
       const normalizedSrvHost = normalizeDnsName(srvHost);
       const allCharacterBeforeFirstDot = /^.*?\./;
@@ -12345,7 +12363,7 @@ var require_package = __commonJS({
   "node_modules/mongodb/package.json"(exports2, module2) {
     module2.exports = {
       name: "mongodb",
-      version: "7.9.1",
+      version: "7.10.0",
       description: "The official MongoDB driver for Node.js",
       main: "lib/index.js",
       files: [
@@ -12371,7 +12389,7 @@ var require_package = __commonJS({
       },
       dependencies: {
         "@mongodb-js/saslprep": "^1.5.0",
-        bson: "^7.3.2",
+        bson: "^7.3.4",
         "mongodb-connection-string-url": "^7.0.2"
       },
       peerDependencies: {
@@ -12535,9 +12553,11 @@ var require_client_metadata = __commonJS({
   "node_modules/mongodb/lib/cmap/handshake/client_metadata.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.LimitedSizeDocument = void 0;
+    exports2.FAAS_ENV_VARIABLES = exports2.AGENT_ENV_UNIDENTIFYING = exports2.AGENT_ENV_VARIABLES = exports2.LimitedSizeDocument = void 0;
     exports2.isDriverInfoEqual = isDriverInfoEqual;
     exports2.makeClientMetadata = makeClientMetadata;
+    exports2.resetDockerPromise = resetDockerPromise;
+    exports2.getAgentEnv = getAgentEnv;
     exports2.getFAASEnv = getFAASEnv;
     var process = require("process");
     var bson_1 = require_bson();
@@ -12561,12 +12581,21 @@ var require_client_metadata = __commonJS({
       /** Only adds key/value if the bsonByteLength is less than MAX_SIZE */
       ifItFitsItSits(key, value) {
         const newElementSize = bson_1.BSON.serialize((/* @__PURE__ */ new Map()).set(key, value)).byteLength - 5;
-        if (newElementSize + this.documentSize > this.maxSize) {
+        let baseDocumentSize = this.documentSize;
+        if (this.document.has(key)) {
+          baseDocumentSize -= bson_1.BSON.serialize((/* @__PURE__ */ new Map()).set(key, this.document.get(key))).byteLength - 5;
+        }
+        if (newElementSize + baseDocumentSize > this.maxSize) {
           return false;
         }
-        this.documentSize += newElementSize;
+        this.documentSize = baseDocumentSize + newElementSize;
         this.document.set(key, value);
         return true;
+      }
+      /** The most bytes a string value can occupy under a new key while still fitting in the document */
+      remainingStringBytes(key) {
+        const emptyElementSize = bson_1.BSON.serialize((/* @__PURE__ */ new Map()).set(key, "")).byteLength - 5;
+        return Math.max(0, this.maxSize - this.documentSize - emptyElementSize);
       }
       toObject() {
         return bson_1.BSON.deserialize(bson_1.BSON.serialize(this.document), {
@@ -12578,12 +12607,20 @@ var require_client_metadata = __commonJS({
       }
     };
     exports2.LimitedSizeDocument = LimitedSizeDocument;
+    var APP_NAME_TRUNCATION_LIMIT_BYTES = 128;
     async function makeClientMetadata(driverInfoList, { appName = "", runtime }) {
       const { os } = await runtime;
       const metadataDocument = new LimitedSizeDocument(512);
+      const fit = (key, value) => {
+        if (!(value instanceof Map))
+          return metadataDocument.ifItFitsItSits(key, value);
+        return value.size === 0 || metadataDocument.ifItFitsItSits(key, new Map(value));
+      };
+      const osInfo = (/* @__PURE__ */ new Map()).set("type", os.type());
+      const envInfo = /* @__PURE__ */ new Map();
       if (appName.length > 0) {
-        const name = bson_1.ByteUtils.utf8ByteLength(appName) <= 128 ? appName : bson_1.ByteUtils.toUTF8(bson_1.ByteUtils.fromUTF8(appName), 0, 128, false);
-        metadataDocument.ifItFitsItSits("application", { name });
+        const name = utils_1.DriverStringUtils.truncateStringBytes(appName, APP_NAME_TRUNCATION_LIMIT_BYTES);
+        fit("application", { name });
       }
       const driverInfo = {
         name: "nodejs",
@@ -12597,8 +12634,11 @@ var require_client_metadata = __commonJS({
           driverInfo.version = `${driverInfo.version}|${v}`;
         }
       }
-      if (!metadataDocument.ifItFitsItSits("driver", driverInfo)) {
+      if (!fit("driver", driverInfo)) {
         throw new error_1.MongoInvalidArgumentError("Unable to include driverInfo name and version, metadata cannot exceed 512 bytes");
+      }
+      if (!fit("os", osInfo)) {
+        throw new error_1.MongoInvalidArgumentError("Unable to include os.type, metadata cannot exceed 512 bytes");
       }
       let runtimeInfo = getRuntimeInfo();
       for (const { platform = "" } of driverInfoList) {
@@ -12606,69 +12646,93 @@ var require_client_metadata = __commonJS({
           runtimeInfo = `${runtimeInfo}|${platform}`;
         }
       }
-      if (!metadataDocument.ifItFitsItSits("platform", runtimeInfo)) {
-        throw new error_1.MongoInvalidArgumentError("Unable to include driverInfo platform, metadata cannot exceed 512 bytes");
-      }
-      const osInfo = (/* @__PURE__ */ new Map()).set("name", os.platform()).set("architecture", os.arch()).set("version", os.release()).set("type", os.type());
-      if (!metadataDocument.ifItFitsItSits("os", osInfo)) {
-        for (const key of osInfo.keys()) {
-          osInfo.delete(key);
-          if (osInfo.size === 0)
-            break;
-          if (metadataDocument.ifItFitsItSits("os", osInfo))
-            break;
-        }
+      if (!fit("platform", runtimeInfo)) {
+        const limit = metadataDocument.remainingStringBytes("platform");
+        fit("platform", utils_1.DriverStringUtils.truncateStringBytes(runtimeInfo, limit));
       }
       const faasEnv = getFAASEnv();
-      if (faasEnv != null) {
-        if (!metadataDocument.ifItFitsItSits("env", faasEnv)) {
-          for (const key of faasEnv.keys()) {
-            faasEnv.delete(key);
-            if (faasEnv.size === 0)
-              break;
-            if (metadataDocument.ifItFitsItSits("env", faasEnv))
-              break;
+      if (faasEnv.has("name"))
+        envInfo.set("name", faasEnv.get("name"));
+      if (fit("env", envInfo)) {
+        osInfo.set("name", os.platform()).set("architecture", os.arch()).set("version", os.release());
+        if (fit("os", osInfo)) {
+          const agentEnv = getAgentEnv();
+          if (agentEnv.length > 0)
+            envInfo.set("agent", agentEnv);
+          if (fit("env", envInfo)) {
+            for (const [k, v] of faasEnv) {
+              if (k !== "name")
+                envInfo.set(k, v);
+            }
+            const containerMetadata = await getContainerMetadata();
+            if (containerMetadata.size > 0)
+              envInfo.set("container", containerMetadata);
+            fit("env", envInfo);
           }
         }
       }
-      return await addContainerMetadata(metadataDocument.toObject());
+      return metadataDocument.toObject();
     }
     var dockerPromise;
+    function resetDockerPromise(value) {
+      dockerPromise = value;
+    }
     async function getContainerMetadata() {
       dockerPromise ??= (0, utils_1.fileIsAccessible)("/.dockerenv");
       const isDocker = await dockerPromise;
       const { KUBERNETES_SERVICE_HOST = "" } = process.env;
       const isKubernetes = KUBERNETES_SERVICE_HOST.length > 0 ? true : false;
-      const containerMetadata = {};
+      const containerMetadata = /* @__PURE__ */ new Map();
       if (isDocker)
-        containerMetadata.runtime = "docker";
+        containerMetadata.set("runtime", "docker");
       if (isKubernetes)
-        containerMetadata.orchestrator = "kubernetes";
+        containerMetadata.set("orchestrator", "kubernetes");
       return containerMetadata;
     }
-    async function addContainerMetadata(originalMetadata) {
-      const containerMetadata = await getContainerMetadata();
-      if (Object.keys(containerMetadata).length === 0)
-        return originalMetadata;
-      const extendedMetadata = new LimitedSizeDocument(512);
-      const extendedEnvMetadata = {
-        ...originalMetadata?.env,
-        container: containerMetadata
-      };
-      for (const [key, val] of Object.entries(originalMetadata)) {
-        if (key !== "env") {
-          extendedMetadata.ifItFitsItSits(key, val);
-        } else {
-          if (!extendedMetadata.ifItFitsItSits("env", extendedEnvMetadata)) {
-            extendedMetadata.ifItFitsItSits("env", val);
+    exports2.AGENT_ENV_VARIABLES = [
+      ["CLAUDECODE", "claude_code"],
+      ["CLAUDE_CODE_ENTRYPOINT", "claude_code"],
+      ["CURSOR_AGENT", "cursor"],
+      ["CODEX_SANDBOX", "codex_cli"],
+      ["CLINE_ACTIVE", "cline"],
+      ["GEMINI_CLI", "gemini_cli"],
+      ["AUGMENT_AGENT", "auggie_cli"],
+      ["OPENCODE", "opencode_client"],
+      ["OPENCODE_CLIENT", "opencode_client"],
+      ["TRAE_AI_SHELL_ID", "trae_ai"],
+      ["GOOSE_TERMINAL", "goose"],
+      ["GOOSE_AGENT", "goose"],
+      ["AI_AGENT", null]
+    ];
+    var AGENT_ENV_LIMIT_BYTES = 64;
+    exports2.AGENT_ENV_UNIDENTIFYING = /* @__PURE__ */ new Set(["1", "true"]);
+    function getAgentEnv() {
+      for (const [key, literal] of exports2.AGENT_ENV_VARIABLES) {
+        let envValue = (process.env[key] ?? "").trim().toLowerCase();
+        if (envValue.length > 0) {
+          envValue = utils_1.DriverStringUtils.truncateStringBytes(envValue, AGENT_ENV_LIMIT_BYTES);
+          if (!literal) {
+            return exports2.AGENT_ENV_UNIDENTIFYING.has(envValue) ? "ai_agent" : envValue;
           }
+          return literal;
         }
       }
-      if (!("env" in originalMetadata)) {
-        extendedMetadata.ifItFitsItSits("env", extendedEnvMetadata);
-      }
-      return extendedMetadata.toObject();
+      return "";
     }
+    exports2.FAAS_ENV_VARIABLES = [
+      "AWS_EXECUTION_ENV",
+      "AWS_LAMBDA_RUNTIME_API",
+      "FUNCTIONS_WORKER_RUNTIME",
+      "K_SERVICE",
+      "FUNCTION_NAME",
+      "VERCEL",
+      "AWS_LAMBDA_FUNCTION_MEMORY_SIZE",
+      "AWS_REGION",
+      "FUNCTION_MEMORY_MB",
+      "FUNCTION_REGION",
+      "FUNCTION_TIMEOUT_SEC",
+      "VERCEL_REGION"
+    ];
     function getFAASEnv() {
       const { AWS_EXECUTION_ENV = "", AWS_LAMBDA_RUNTIME_API = "", FUNCTIONS_WORKER_RUNTIME = "", K_SERVICE = "", FUNCTION_NAME = "", VERCEL = "", AWS_LAMBDA_FUNCTION_MEMORY_SIZE = "", AWS_REGION = "", FUNCTION_MEMORY_MB = "", FUNCTION_REGION = "", FUNCTION_TIMEOUT_SEC = "", VERCEL_REGION = "" } = process.env;
       const isAWSFaaS = AWS_EXECUTION_ENV.startsWith("AWS_Lambda_") || AWS_LAMBDA_RUNTIME_API.length > 0;
@@ -12710,7 +12774,7 @@ var require_client_metadata = __commonJS({
         faasEnv.set("name", "gcp.func");
         return faasEnv;
       }
-      return null;
+      return faasEnv;
     }
     function getRuntimeInfo() {
       const endianness = bson_1.NumberUtils.isBigEndian ? "BE" : "LE";
@@ -21437,7 +21501,7 @@ var require_monitor = __commonJS({
           minHeartbeatFrequencyMS: options.minHeartbeatFrequencyMS ?? 500,
           serverMonitoringMode: options.serverMonitoringMode
         });
-        this.isRunningInFaasEnv = (0, client_metadata_1.getFAASEnv)() != null;
+        this.isRunningInFaasEnv = (0, client_metadata_1.getFAASEnv)().size > 0;
         this.mongoLogger = this.server.topology.client?.mongoLogger;
         this.rttSampler = new RTTSampler(10);
         const cancellationToken = this.cancellationToken;

@@ -46,3 +46,4 @@ PRODUCT.md
 
 # Скриншоты апстрима (assets/) не хранятся в репозитории: они не входят в пакет
 .dist-pack/
+.upstream-ntlm-ui.patch
