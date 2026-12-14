@@ -36,6 +36,8 @@ export interface FakeAdapterOptions {
   searchRows?: NonNullable<DatabaseAdapter['searchRows']>;
   /** 不传则适配器无 filterRows（验证字段筛选的未实现路径，KV 型 Redis 同形） */
   filterRows?: NonNullable<DatabaseAdapter['filterRows']>;
+  /** 不传则适配器无 sampleRows（验证「随机抽取」规则在无能力适配器上报错） */
+  sampleRows?: NonNullable<DatabaseAdapter['sampleRows']>;
   /** 不传则适配器只回一张 users 表（数据锁过滤用例需要多表） */
   listTables?: NonNullable<DatabaseAdapter['listTables']>;
 }
@@ -67,6 +69,7 @@ export function fakeAdapter(opts?: FakeAdapterOptions): DatabaseAdapter {
     ...(opts?.countRows ? { countRows: opts.countRows } : {}),
     ...(opts?.searchRows ? { searchRows: opts.searchRows } : {}),
     ...(opts?.filterRows ? { filterRows: opts.filterRows } : {}),
+    ...(opts?.sampleRows ? { sampleRows: opts.sampleRows } : {}),
     close: async () => {},
   };
 }

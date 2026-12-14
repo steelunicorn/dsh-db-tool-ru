@@ -263,6 +263,16 @@ export async function createSqliteAdapter(
         return toQueryResult(raw, stmtColumns(stmt, raw));
       }),
 
+    sampleRows: (table, limit) =>
+      humanize('sqlite sample rows', async () => {
+        const tbl = quoteIdent(assertIdent(table, 'table name'));
+        // 行数上限 50 由服务层钳制（「随机抽取」规则专用）；RANDOM() 为引擎内建，无注入面
+        const lim = clampLimit(limit);
+        const stmt = db.prepare(`SELECT * FROM ${tbl} ORDER BY RANDOM() LIMIT ?`);
+        const raw = stmt.all(lim) as Record<string, unknown>[];
+        return toQueryResult(raw, stmtColumns(stmt, raw));
+      }),
+
     countRows: (table, _database, search, filters, logic, logics) =>
       humanize('sqlite count rows', async () => {
         const tbl = quoteIdent(assertIdent(table, 'table name'));

@@ -588,6 +588,18 @@ export async function createDmAdapter(conn, opts) {
                 throw humanizeDmError(e);
             }
         },
+        /** 「随机抽取」规则专用：DBMS_RANDOM 排序 + ANSI 分页钳制（内联整数同 previewRows 口径） */
+        async sampleRows(table, limit, database) {
+            const owner = ownerOf(database);
+            const tab = sanitizeIdentifier(table, 'table name'); // 拼接前经 escIdent 转义
+            const n = Math.max(1, Math.min(Math.floor(limit) || 20, ROWS_MAX));
+            try {
+                return await withConn(async (c) => rowsToQueryResult(await c.execute(`SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" ORDER BY DBMS_RANDOM.VALUE OFFSET 0 ROWS FETCH FIRST ${n} ROWS ONLY`, [], execOpts)));
+            }
+            catch (e) {
+                throw humanizeDmError(e);
+            }
+        },
         async countRows(table, database, search, filters, logic, logics) {
             const owner = ownerOf(database);
             const tab = sanitizeIdentifier(table, 'table name'); // 拼接前经 escIdent 转义

@@ -187,6 +187,9 @@ export interface DatabaseAdapter {
    *  （同 limit/offset 分页、同 database 路由），关键字大小写不敏感、跨全部列、
    *  通配符字面匹配。未实现（Redis）时服务层报 UNSUPPORTED。 */
   searchRows?(table: string, keyword: string, limit: number, database?: string, offset?: number): Promise<QueryResult>;
+  /** 可选：数据浏览随机抽样（「随机抽取」规则专用；服务层钳制上限 50 行）。
+   *  Redis 等 KV 型无行级抽样语义，不实现。 */
+  sampleRows?(table: string, limit: number, database?: string): Promise<QueryResult>;
 
   /** 可选：数据浏览字段筛选（Navicat「Filter & Sort」对齐）：逐字段条件，logic 为
    *  缺省连接符，logics 为逐行连接符（logics[i] 连接第 i 与 i+1 个条件，长度=条件数-1；

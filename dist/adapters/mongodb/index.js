@@ -562,6 +562,17 @@ export async function createMongoAdapter(conn, opts) {
                 throw wrap(e);
             }
         },
+        /** 「随机抽取」规则专用：$sample 聚合，行数上限 50 由服务层钳制 */
+        async sampleRows(name, limit, database) {
+            try {
+                const n = Math.max(1, Math.min(Math.floor(limit) || 20, FIND_MAX_LIMIT));
+                const docs = await dbOf(database).collection(name).aggregate([{ $sample: { size: n } }]).toArray();
+                return docsToResult(docs, false);
+            }
+            catch (e) {
+                throw wrap(e);
+            }
+        },
         async countRows(name, database, search, filters, logic, logics) {
             try {
                 if (filters != null) {

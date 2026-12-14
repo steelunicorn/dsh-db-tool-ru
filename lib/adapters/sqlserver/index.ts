@@ -1751,6 +1751,18 @@ export async function createSqlserverAdapter(
         return toQueryResult(res, ['__dsh_rn']);
       }),
 
+    sampleRows: (table, limit, database) =>
+      wrap('sqlserver sample rows', async () => {
+        const { db, schema } = parseBrowseTarget(database, 'schema');
+        const tbl = assertIdent(table, 'table name');
+        const q = (name: string): string => `[${name.replaceAll(']', ']]')}]`;
+        const box = poolOf(db);
+        // TOP 不接受参数占位符：仅拼接经钳制的整数；NEWID() 排序即随机
+        const lim = clampLimit(limit);
+        const res = await box.pool.request().query(`SELECT TOP ${lim} * FROM ${q(schema)}.${q(tbl)} ORDER BY NEWID()`);
+        return toQueryResult(res);
+      }),
+
     countRows: (table, database, search, filters, logic, logics) =>
       wrap('sqlserver count rows', async () => {
         const { db, schema } = parseBrowseTarget(database, 'schema');

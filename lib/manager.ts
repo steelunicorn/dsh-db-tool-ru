@@ -50,11 +50,13 @@ import { DbToolError, type DbToolErrorCode } from './errors.js';
 import {
   dateRuleFilters,
   dbNameFromLocator,
+  LOCKED_ROW_LIMIT,
   schemaFromLocator,
   scopeAllowsDatabase,
   scopeAllowsTable,
   statementScopeViolation,
   tableDataMode,
+  tableLockKind,
   tableLockMark,
   type DataScope,
 } from './store/data-scope.js';
@@ -285,6 +287,8 @@ export class DbToolService {
   private readonly adapterCache = new Map<string, Promise<DatabaseAdapter>>();
   /** 控制台事务会话注册表（token → 会话） */
   private readonly consoleSessions = new Map<string, ConsoleTxSession>();
+  /** 「随机抽取」规则缓存：按连接+库+表+自然日冻结，避免同一页面重复抽样抖动 */
+  private readonly sampleCache = new Map<string, QueryResult>();
   private readonly consoleTtlMs: number;
   private consoleSweepTimer: NodeJS.Timeout | undefined;
   readonly challenges: ChallengeStore;
@@ -703,21 +707,52 @@ export class DbToolService {
     const t = assertNonEmpty(table, 'table');
     const capped = Math.max(1, Math.min(50, Math.floor(Number(limit) || 10)));
     const off = Math.max(0, Math.floor(Number(offset) || 0));
-    const { key, adapter } = await this.authorize(projectPath, connId, false, database);
+    const { key, mode, scope, adapter } = await this.authorize(projectPath, connId, false, database);
+    const { db, schema } = this.requireInScope(
+      scope,
+      adapter.kind,
+      key,
+      connId,
+      'preview',
+      database,
+      t,
+      `PREVIEW ${t} LIMIT ${capped}${off > 0 ? ` OFFSET ${off}` : ''}`,
+    );
+    // 数据锁：范围内表按读取范围分派——partial（部分数据）表 lock = 日期/抽样规则（决定读到
+    // 哪些行）、无规则为 cap（读前 50 行）；无锁连接与 full 表同路径（翻页/总数放开）
+    const scoped = scope?.level === 'scoped';
+    const partial = scoped && db !== undefined && tableDataMode(scope, db, schema, t) === 'partial';
+    const lock = partial && db !== undefined ? tableLockKind(scope, db, t) : undefined;
+    const lockMark = lock ?? (partial ? 'cap' : undefined);
+    if (partial && off > 0) {
+      this.denyLocked(
+        key,
+        connId,
+        'preview',
+        `PREVIEW ${t}`,
+        'Data scope: a partial table (row-limited) is capped at 50 rows per read, paging is unavailable',
+      );
+    }
+    const auditHead = `PREVIEW ${t} LIMIT ${capped}${lockMark !== undefined ? ` [LOCK:${lockMark}]` : ''}`;
     try {
-      const result = await adapter.previewRows(t, capped, database, off);
+      const result = lock === 'sample'
+        ? await this.sampleFor(connId, mode, adapter, t, database)
+        : lock === 'date'
+          ? await this.datePreview(adapter, t, scope!, db!, capped, database)
+          : await adapter.previewRows(t, capped, database, off);
       let counted = false;
-      // 计数失败不拖垮预览主路径（total 缺失 → 前端退化为无总页数模式）
-      if (withTotal && adapter.countRows) {
+      // 计数失败不拖垮预览主路径（total 缺失 → 前端退化为无总页数模式）；
+      // partial 表不提供总数（无翻页语义，总数与窗口/样本/行级上限无法对齐）
+      if (withTotal && !partial && adapter.countRows) {
         try {
           result.total = await adapter.countRows(t, database);
           counted = true;
         } catch { /* 保持 undefined */ }
       }
-      this.audit(key, connId, 'preview', `PREVIEW ${t} LIMIT ${capped} OFFSET ${off}${counted ? ' COUNT' : ''}`, 'none', false, true, undefined, result.rowCount);
+      this.audit(key, connId, 'preview', `${auditHead}${counted ? ' COUNT' : ''}`, 'none', false, true, undefined, result.rowCount);
       return result;
     } catch (e) {
-      this.audit(key, connId, 'preview', `PREVIEW ${t} LIMIT ${capped} OFFSET ${off}`, 'none', false, false, this.errText(e));
+      this.audit(key, connId, 'preview', auditHead, 'none', false, false, this.errText(e));
       throw this.toDriverError(e);
     }
   }
@@ -740,24 +775,37 @@ export class DbToolService {
     if (kw.length === 0) throw new DbToolError('INVALID_ARGUMENT', 'Search keyword must not be empty');
     const capped = Math.max(1, Math.min(50, Math.floor(Number(limit) || 10)));
     const off = Math.max(0, Math.floor(Number(offset) || 0));
-    const { key, adapter } = await this.authorize(projectPath, connId, false, database);
+    const { key, scope, adapter } = await this.authorize(projectPath, connId, false, database);
+    const auditKw = kw.length > 100 ? kw.slice(0, 100) + '…' : kw;
+    const auditStmt = `PREVIEW ${t} SEARCH "${auditKw}" LIMIT ${capped} OFFSET ${off}`;
+    const { db, schema } = this.requireInScope(scope, adapter.kind, key, connId, 'preview', database, t, auditStmt);
+    const scoped = scope?.level === 'scoped';
+    const partial = scoped && db !== undefined && tableDataMode(scope, db, schema, t) === 'partial';
+    const lock = partial && db !== undefined ? tableLockKind(scope, db, t) : undefined;
+    // 规则表禁用内容搜索：随机样本/日期窗口上跨列搜索无稳定语义（字段筛选可叠加日期窗口）
+    if (lock !== undefined) {
+      this.denyLocked(key, connId, 'preview', auditStmt, 'Data scope: tables bound to a date/sample rule do not support content search, use column filters instead');
+    }
+    if (partial && off > 0) {
+      this.denyLocked(key, connId, 'preview', auditStmt, 'Data scope: a partial table (row-limited) is capped at 50 rows per read, paging is unavailable');
+    }
     if (!adapter.searchRows) {
       throw new DbToolError('INVALID_ARGUMENT', `Adapter kind ${adapter.kind} does not support content search while browsing data`);
     }
-    const auditKw = kw.length > 100 ? kw.slice(0, 100) + '…' : kw;
     try {
       const result = await adapter.searchRows(t, kw, capped, database, off);
       let counted = false;
-      if (adapter.countRows) {
+      // partial 表不提供总数（无翻页语义）
+      if (!partial && adapter.countRows) {
         try {
           result.total = await adapter.countRows(t, database, kw);
           counted = true;
         } catch { /* 保持 undefined */ }
       }
-      this.audit(key, connId, 'preview', `PREVIEW ${t} SEARCH "${auditKw}" LIMIT ${capped} OFFSET ${off}${counted ? ' COUNT' : ''}`, 'none', false, true, undefined, result.rowCount);
+      this.audit(key, connId, 'preview', `${auditStmt}${counted ? ' COUNT' : ''}`, 'none', false, true, undefined, result.rowCount);
       return result;
     } catch (e) {
-      this.audit(key, connId, 'preview', `PREVIEW ${t} SEARCH "${auditKw}" LIMIT ${capped} OFFSET ${off}`, 'none', false, false, this.errText(e));
+      this.audit(key, connId, 'preview', auditStmt, 'none', false, false, this.errText(e));
       throw this.toDriverError(e);
     }
   }
@@ -792,26 +840,33 @@ export class DbToolService {
     const logic = normalizeFilterLogic(logicRaw);
     const capped = Math.max(1, Math.min(50, Math.floor(Number(limit) || 10)));
     const off = Math.max(0, Math.floor(Number(offset) || 0));
-    const { key, adapter } = await this.authorize(projectPath, connId, false);
-    if (!adapter.filterRows) {
-      throw new DbToolError('INVALID_ARGUMENT', `Adapter kind ${adapter.kind} does not support column filters while browsing data`);
-    }
+    const { key, scope, adapter } = await this.authorize(projectPath, connId, false, database);
     const auditDesc = JSON.stringify(filters);
     const auditKw = auditDesc.length > 100 ? auditDesc.slice(0, 100) + '…' : auditDesc;
     const hasRowLogics = logics.some((l) => l !== logic);
+    const auditStmt = `PREVIEW ${t} FILTER ${auditKw} ${hasRowLogics ? 'LOGICS ' + logics.map((l) => l.toUpperCase()).join('-') : logic.toUpperCase()} LIMIT ${capped} OFFSET ${off}`;
+    const { db, schema } = this.requireInScope(scope, adapter.kind, key, connId, 'preview', database, t, auditStmt);
+    const partial = scope?.level === 'scoped' && db !== undefined && tableDataMode(scope, db, schema, t) === 'partial';
+    if (partial && off > 0) {
+      this.denyLocked(key, connId, 'preview', auditStmt, 'Data scope: a partial table (row-limited) is capped at 50 rows per read, paging is unavailable');
+    }
+    if (!adapter.filterRows) {
+      throw new DbToolError('INVALID_ARGUMENT', `Adapter kind ${adapter.kind} does not support column filters while browsing data`);
+    }
+    // partial 表（cap/日期规则）允许字段筛选，但同样不提供总数
     try {
       const result = await adapter.filterRows(t, filters, logic, capped, database, off, logics);
       let counted = false;
-      if (adapter.countRows) {
+      if (!partial && adapter.countRows) {
         try {
           result.total = await adapter.countRows(t, database, undefined, filters, logic, logics);
           counted = true;
         } catch { /* 保持 undefined */ }
       }
-      this.audit(key, connId, 'preview', `PREVIEW ${t} FILTER ${auditKw} ${hasRowLogics ? 'LOGICS ' + logics.map((l) => l.toUpperCase()).join('-') : logic.toUpperCase()} LIMIT ${capped} OFFSET ${off}${counted ? ' COUNT' : ''}`, 'none', false, true, undefined, result.rowCount);
+      this.audit(key, connId, 'preview', `${auditStmt}${counted ? ' COUNT' : ''}`, 'none', false, true, undefined, result.rowCount);
       return result;
     } catch (e) {
-      this.audit(key, connId, 'preview', `PREVIEW ${t} FILTER ${auditKw} ${hasRowLogics ? 'LOGICS ' + logics.map((l) => l.toUpperCase()).join('-') : logic.toUpperCase()} LIMIT ${capped} OFFSET ${off}`, 'none', false, false, this.errText(e));
+      this.audit(key, connId, 'preview', auditStmt, 'none', false, false, this.errText(e));
       throw this.toDriverError(e);
     }
   }
@@ -1411,6 +1466,48 @@ export class DbToolService {
     if (reason !== undefined) this.denyLocked(projectKey, connId, action, statement, reason);
   }
 
+  /**
+   * 「随机抽取」规则表读取：按自然日冻结缓存（同一页面多次翻页/刷新取同一批样），
+   * 适配器未实现 sampleRows 时报 INVALID_ARGUMENT（浏览端按 kind 隐藏规则入口）。
+   */
+  private async sampleFor(
+    connId: string,
+    mode: 'ro' | 'rw',
+    adapter: DatabaseAdapter,
+    table: string,
+    database?: string,
+  ): Promise<QueryResult> {
+    if (!adapter.sampleRows) {
+      throw new DbToolError('INVALID_ARGUMENT', `Adapter kind ${adapter.kind} does not support random sampling`);
+    }
+    const day = new Date().toISOString().slice(0, 10);
+    const k = `${connId}@mode=${mode}|${database ?? ''}|${table}|${day}`;
+    const hit = this.sampleCache.get(k);
+    if (hit) return hit;
+    // 跨日失效：只清非今日条目（连接级清理在 dropAdapters 里做）
+    for (const key of [...this.sampleCache.keys()]) {
+      if (!key.endsWith(`|${day}`)) this.sampleCache.delete(key);
+    }
+    const fresh = await adapter.sampleRows(table, LOCKED_ROW_LIMIT, database);
+    this.sampleCache.set(k, fresh);
+    return fresh;
+  }
+
+  /** 日期规则表预览：窗口折算成绑定条件走 filterRows（契约零改动；锁内不支持翻页） */
+  private async datePreview(
+    adapter: DatabaseAdapter,
+    table: string,
+    scope: DataScope,
+    db: string,
+    capped: number,
+    database?: string,
+  ): Promise<QueryResult> {
+    const rule = scope.dateRules?.find((r) => r.database === db && r.table === table);
+    // 规则缺失或适配器不支持筛选：退化为普通预览（防御路径；配置层已保证规则与范围一致）
+    if (rule === undefined || !adapter.filterRows) return adapter.previewRows(table, capped, database, 0);
+    return adapter.filterRows(table, dateRuleFilters(rule), 'and', capped, database, 0);
+  }
+
   /** 关闭指定连接的全部缓存适配器（mode 变更/凭证变更/删除时） */
   private async dropAdapters(connId: string): Promise<void> {
     const keys = [...this.adapterCache.keys()].filter((k) => k.startsWith(`${connId}@mode=`));
@@ -1424,6 +1521,9 @@ export class DbToolService {
       } catch {
         // 加载失败或已断开的旧实例直接忽略
       }
+    }
+    for (const k of [...this.sampleCache.keys()]) {
+      if (k.startsWith(`${connId}@`)) this.sampleCache.delete(k);
     }
   }
 

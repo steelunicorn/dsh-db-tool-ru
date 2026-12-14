@@ -772,6 +772,27 @@ export async function createOracleAdapter(conn, opts) {
                 throw humanizeOraError(e);
             }
         },
+        /** 「随机抽取」规则专用：DBMS_RANDOM 排序后 ROWNUM 钳制（11g/12c+ 通用，不依赖 FETCH 语法） */
+        async sampleRows(table, limit, database) {
+            const owner = ownerOf(database);
+            const tab = sanitizeIdentifier(table, 'table name'); // 拼接前经 escIdent 转义
+            const n = Math.max(1, Math.min(Math.floor(limit) || 20, ROWS_MAX));
+            try {
+                const sql = `SELECT * FROM (SELECT * FROM "${escIdent(owner)}"."${escIdent(tab)}" ORDER BY DBMS_RANDOM.VALUE)
+ WHERE ROWNUM <= ${n}`;
+                const r = await withConn((c) => c.execute(sql, [], execOpts));
+                const rows = r.rows ?? [];
+                const columns = (r.metaData ?? []).map((m) => m.name);
+                const normRows = [];
+                for (const row of rows) {
+                    normRows.push(await Promise.all(Object.values(row).map(normalizeCell)));
+                }
+                return { columns, rows: normRows, rowCount: normRows.length };
+            }
+            catch (e) {
+                throw humanizeOraError(e);
+            }
+        },
         async countRows(table, database, search, filters, logic, logics) {
             const owner = ownerOf(database);
             const tab = sanitizeIdentifier(table, 'table name'); // 拼接前经 escIdent 转义

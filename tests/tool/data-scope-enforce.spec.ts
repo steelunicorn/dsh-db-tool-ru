@@ -172,3 +172,120 @@ describe('data scope: transfer', () => {
     }
   });
 });
+
+describe('data scope: browse enforcement', () => {
+  const FULL_AND_PARTIAL = {
+    level: 'scoped' as const,
+    databases: ['app'],
+    tables: {
+      app: [
+        { name: 'users', mode: 'full' as const },
+        { name: 'events' },
+        { name: 'orders' },
+        { name: 'samples' },
+      ],
+    },
+    dateRules: [{ database: 'app', table: 'orders', column: 'created_at', days: 7 }],
+    sampleRules: [{ database: 'app', table: 'samples' }],
+  };
+
+  it('full 表：翻页与总数放开', async () => {
+    let counts = 0;
+    const fx = await makeFixture('rw', {
+      kind: 'mysql',
+      previewRows: async () => ({ columns: ['id'], rows: [[1]], rowCount: 1 }),
+      countRows: async () => {
+        counts += 1;
+        return 42;
+      },
+    });
+    try {
+      lockProject(fx, FULL_AND_PARTIAL);
+      const r = await fx.service.preview(fx.projectA, CONN_ID, 'users', 10, 'app', 10, true);
+      expect(r.total).toBe(42);
+      expect(counts).toBe(1);
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('partial 表：offset>0 → DATA_DENIED；总数缺失（countRows 不调用）', async () => {
+    let counts = 0;
+    const fx = await makeFixture('rw', {
+      kind: 'mysql',
+      countRows: async () => {
+        counts += 1;
+        return 42;
+      },
+    });
+    try {
+      lockProject(fx, FULL_AND_PARTIAL);
+      const first = await fx.service.preview(fx.projectA, CONN_ID, 'events', 10, 'app', 0, true);
+      expect(first.total).toBeUndefined();
+      expect(counts).toBe(0);
+      await expect(fx.service.preview(fx.projectA, CONN_ID, 'events', 10, 'app', 10, true)).rejects.toMatchObject({
+        code: 'DATA_DENIED',
+      });
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('日期规则表：预览走字段筛选（窗口条件），审计带 [LOCK:date]', async () => {
+    let seen: unknown;
+    const fx = await makeFixture('rw', {
+      kind: 'mysql',
+      filterRows: async (_t, filters) => {
+        seen = filters;
+        return { columns: ['id'], rows: [[7]], rowCount: 1 };
+      },
+    });
+    try {
+      lockProject(fx, FULL_AND_PARTIAL);
+      const r = await fx.service.preview(fx.projectA, CONN_ID, 'orders', 10, 'app');
+      expect(r.rows[0]).toEqual([7]);
+      const list = seen as Array<{ column: string; op: string }>;
+      expect(list.map((f) => f.column)).toEqual(['created_at', 'created_at']);
+      expect(fx.store.audit.tail(5).some((e) => /\[LOCK:date\]/.test(e.statement))).toBe(true);
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('抽样规则表：按天冻结（两次预览只抽样一次）', async () => {
+    let samples = 0;
+    const fx = await makeFixture('rw', {
+      kind: 'mysql',
+      sampleRows: async (_t, limit) => {
+        samples += 1;
+        return { columns: ['id'], rows: [[limit]], rowCount: 1 };
+      },
+    });
+    try {
+      lockProject(fx, FULL_AND_PARTIAL);
+      const a = await fx.service.preview(fx.projectA, CONN_ID, 'samples', 10, 'app');
+      const b = await fx.service.preview(fx.projectA, CONN_ID, 'samples', 10, 'app');
+      expect(samples).toBe(1);
+      expect(a.rows).toEqual(b.rows);
+      expect(a.rows[0]).toEqual([50]);
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('规则表的内容搜索 → DATA_DENIED；锁外表预览 → DATA_DENIED', async () => {
+    const fx = await makeFixture('rw', {
+      kind: 'mysql',
+      searchRows: async () => ({ columns: ['id'], rows: [[1]], rowCount: 1 }),
+    });
+    try {
+      lockProject(fx, FULL_AND_PARTIAL);
+      await expect(fx.service.previewSearch(fx.projectA, CONN_ID, 'orders', 'x')).rejects.toMatchObject({
+        code: 'DATA_DENIED',
+      });
+      await expect(fx.service.preview(fx.projectA, CONN_ID, 'secrets')).rejects.toMatchObject({ code: 'DATA_DENIED' });
+    } finally {
+      await fx.dispose();
+    }
+  });
+});

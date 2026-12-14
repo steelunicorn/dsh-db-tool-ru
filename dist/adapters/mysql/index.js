@@ -297,6 +297,16 @@ export async function createMysqlAdapter(conn, opts) {
                 return { columns: [], rows: [], rowCount: 0 };
             return toQueryResult(rows, fields);
         }),
+        sampleRows: (table, limit, database) => humanize('mysql sample rows', async () => {
+            const db = quoteIdent(database ? assertIdent(database, 'database name') : defaultDb(), '`');
+            const tbl = quoteIdent(assertIdent(table, 'table name'), '`');
+            // 行数上限 50 由服务层钳制（「随机抽取」规则专用）；RAND() 为引擎内建，无注入面
+            const lim = clampLimit(limit);
+            const [rows, fields] = await pool.query(`SELECT * FROM ${db}.${tbl} ORDER BY RAND() LIMIT ?`, [lim]);
+            if (!Array.isArray(rows))
+                return { columns: [], rows: [], rowCount: 0 };
+            return toQueryResult(rows, fields);
+        }),
         countRows: (table, database, search, filters, logic, logics) => humanize('mysql count rows', async () => {
             const db = quoteIdent(database ? assertIdent(database, '库名') : defaultDb(), '`');
             const tbl = quoteIdent(assertIdent(table, 'table name'), '`');
