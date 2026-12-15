@@ -6399,7 +6399,7 @@ window.__ModuleLoader__.load({
 
 		function apply(ctx) {
 			// 诊断锚点：把加载版本和未捕获错误留在 window 上，便于没有 DevTools 时排查
-			window.__dbt_diag = { version: "3.1.9", loadedAt: Date.now() };
+			window.__dbt_diag = { version: "3.1.10", loadedAt: Date.now() };
 			window.__dbt_err = window.__dbt_err || null;
 			if (!window.__dbt_errHooked && typeof window.addEventListener === "function") {
 				window.__dbt_errHooked = 1;

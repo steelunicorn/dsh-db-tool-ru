@@ -332,6 +332,20 @@ export function dbNameFromLocator(kind: DbKind, locator: string | undefined, def
 }
 
 /**
+ * query/execute 的 database 参数是目标库名（mysql/sqlserver/mongodb 库名，oracle/dmdb owner），
+ * 不是浏览定位串；pg/gaussdb/sqlserver 的裸库名不能被当成 schema。sqlite 忽略该参数。
+ */
+export function dbNameFromTarget(
+  kind: DbKind,
+  database: string | undefined,
+  defaultDb: string | undefined,
+): string | undefined {
+  const l = typeof database === 'string' && database.trim() !== '' ? database.trim() : undefined;
+  if (kind === 'sqlite') return defaultDb ?? 'main';
+  return l ?? defaultDb;
+}
+
+/**
  * 浏览定位串/查询 database 参数 → 库内 schema 名（仅三层命名语义的 kind）。
  * pg/gaussdb/sqlserver："db.schema" 取 schema 段；裸名 = 当前/默认库的 schema；
  * 其余 kind 无独立 schema 层，恒 undefined（oracle/dmdb 的 schema 即库维度本身）。
@@ -362,6 +376,13 @@ export function scopeSummary(scope: DataScope | undefined): string {
 /** Единый текст отказа по области данных: одинаков для базы, таблицы и коллекции. */
 export function scopeDeniedReason(scope: DataScope | undefined, kind: 'database' | 'table' | 'collection', name: string): string {
 	return `Data scope: ${kind} "${name}" is outside the range allowed for the current project (data scope: ${scopeSummary(scope)})`;
+}
+
+/** 可用库列表 + 提示（query/execute 未指定库时由调用方显式传入 database）。 */
+export function scopeDatabasesHint(scope: DataScope | undefined): string {
+	const list = scope?.databases ?? [];
+	const shown = list.slice(0, 10).join(', ') + (list.length > 10 ? ', …' : '');
+	return `; allowed databases: ${shown}. Pass an allowed database in the database parameter for query/execute`;
 }
 
 /**
@@ -753,22 +774,25 @@ export function statementScopeViolation(
   databaseParam: string | undefined,
   defaultDb: string | undefined,
   defaultSchema?: string,
+  databaseParamIsTarget = false,
 ): string | undefined {
   if (scope === undefined || scope.level !== 'scoped') return undefined;
 
   if (kind === 'redis') return 'This connection is Redis: the partial data scope mode is not supported';
 
-  const routedDb = dbNameFromLocator(kind, databaseParam, defaultDb);
+  const routedDb = databaseParamIsTarget
+    ? dbNameFromTarget(kind, databaseParam, defaultDb)
+    : dbNameFromLocator(kind, databaseParam, defaultDb);
   if (routedDb === undefined) {
     return 'Data scope is enabled but this connection has no default database: pass an explicit database parameter (or store a default database on the connection) before running statements';
   }
   if (!scopeAllowsDatabase(scope, routedDb)) {
-    return scopeDeniedReason(scope, 'database', routedDb);
+    return scopeDeniedReason(scope, 'database', routedDb) + scopeDatabasesHint(scope);
   }
 
   if (kind === 'mongodb') return mongoScopeViolation(scope, statement, routedDb);
 
-  const locatorSchema = schemaFromLocator(kind, databaseParam);
+  const locatorSchema = databaseParamIsTarget ? undefined : schemaFromLocator(kind, databaseParam);
   const { head, tables, databases, remoteAccess, procCall } = extractSqlTargets(statement);
   if (SQL_DENIED_HEADS.has(head)) {
     return 'Data scope: structural shortcuts (SHOW/DESC/TABLE) are unavailable in partial mode; use the schema browser (already filtered by the data scope)';

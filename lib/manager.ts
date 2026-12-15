@@ -55,6 +55,7 @@ import {
   scopeAllowsDatabase,
   scopeAllowsTable,
   scopeDeniedReason,
+  scopeDatabasesHint,
   scopeFromGrant,
   statementScopeViolation,
   tableDataMode,
@@ -1375,10 +1376,11 @@ export class DbToolService {
     connId: string,
     needWrite: boolean,
     database?: string,
+    databaseIsTarget = false,
   ): Promise<{ key: string; mode: 'ro' | 'rw'; adapter: DatabaseAdapter; databases?: string[]; scope?: DataScope }> {
     const access = this.accessFor(projectPath, connId, needWrite);
     // 库白名单判定放在 ro 判定之后：只读连接上的写操作仍以 READ_ONLY 优先报出
-    this.assertDatabaseAllowed(access.databases, connId, database, access.scope);
+    this.assertDatabaseAllowed(access.databases, connId, database, access.scope, databaseIsTarget);
     const adapter = await this.adapterFor(connId, access.mode);
     return {
       key: access.key,
@@ -1393,11 +1395,11 @@ export class DbToolService {
    * 目标库名解析：显式入参 > 连接保存的默认库；"db.schema" 形式取点前一段。
    * 单文件语义（sqlite）与无法判定时返回 undefined（白名单不生效）。
    */
-  private targetDatabaseName(connId: string, database?: string): string | undefined {
+  private targetDatabaseName(connId: string, database?: string, databaseIsTarget = false): string | undefined {
     const rc = this.requireConn(connId);
     if (rc.meta.kind === 'sqlite') return undefined;
     const explicit = typeof database === 'string' ? database.trim() : '';
-    if (explicit) return explicit.split('.')[0]?.trim() || undefined;
+    if (explicit) return databaseIsTarget ? explicit : explicit.split('.')[0]?.trim() || undefined;
     const def = typeof rc.meta.database === 'string' ? rc.meta.database.trim() : '';
     return def === '' ? undefined : def;
   }
@@ -1406,9 +1408,15 @@ export class DbToolService {
    * 库白名单校验：字段缺省（undefined）= 不限；空数组 = 一个库都不允许；
    * 目标库不可判定时放行（单文件库与未指定库的连接）。
    */
-  private assertDatabaseAllowed(allowed: string[] | undefined, connId: string, database?: string, scope?: DataScope): void {
+  private assertDatabaseAllowed(
+    allowed: string[] | undefined,
+    connId: string,
+    database?: string,
+    scope?: DataScope,
+    databaseIsTarget = false,
+  ): void {
     if (allowed === undefined) return;
-    const target = this.targetDatabaseName(connId, database);
+    const target = this.targetDatabaseName(connId, database, databaseIsTarget);
     if (!target) return;
     if (allowed.length === 0) {
       throw new DbToolError(
@@ -1417,18 +1425,19 @@ export class DbToolService {
       );
     }
     if (allowed.some((db) => db.toLowerCase() === target.toLowerCase())) return;
+    const allowedText = allowed.slice(0, 10).join(', ') + (allowed.length > 10 ? ', …' : '');
     throw new DbToolError(
       'DATABASE_NOT_GRANTED',
-      `${scopeDeniedReason(scope, 'database', target)} (connection ${connId})`,
+      `${scopeDeniedReason(scope, 'database', target)} (connection ${connId}); allowed databases: ${allowedText}. Pass an allowed database in the database parameter for query/execute.`,
     );
   }
 
   /** 授权 + 库白名单校验（不取适配器的入口用，如数据传输两端） */
-  private assertGrantDatabase(projectPath: string | undefined, connId: string, database?: string): void {
+  private assertGrantDatabase(projectPath: string | undefined, connId: string, database?: string, databaseIsTarget = true): void {
     const key = normalizeProjectKey(projectPath ?? '');
     const grant = this.store.grants.resolve(key, connId);
     if (!grant) throw new DbToolError('UNAUTHORIZED_PROJECT', `Project is not granted this connection: ${connId}`);
-    this.assertDatabaseAllowed(grant.databases, connId, database, scopeFromGrant(grant));
+    this.assertDatabaseAllowed(grant.databases, connId, database, scopeFromGrant(grant), databaseIsTarget);
   }
 
   /* -- 数据锁（dataScope）内部 -- */
@@ -1490,7 +1499,7 @@ export class DbToolService {
       this.denyLocked(projectKey, connId, action, statement, 'The data scope is configured but this connection has no default database: specify the database explicitly (or store a default database on the connection)');
     }
     if (!scopeAllowsDatabase(scope, db)) {
-      this.denyLocked(projectKey, connId, action, statement, scopeDeniedReason(scope, 'database', db));
+      this.denyLocked(projectKey, connId, action, statement, scopeDeniedReason(scope, 'database', db) + scopeDatabasesHint(scope));
     }
     const schema = schemaFromLocator(kind, database);
     if (table !== undefined && !scopeAllowsTable(scope, db, schema, table)) {
@@ -1517,6 +1526,7 @@ export class DbToolService {
       database,
       this.defaultDbFor(connId, kind),
       this.defaultSchemaFor(connId, kind),
+      true,
     );
     if (reason !== undefined) this.denyLocked(projectKey, connId, action, statement, reason);
   }
@@ -2047,7 +2057,7 @@ export class DbToolService {
     if (args.params !== undefined && !Array.isArray(args.params)) {
       throw new DbToolError('INVALID_ARGUMENT', 'params must be an array (bound parameters)');
     }
-    const { key, adapter, scope } = await this.authorize(projectPath, connId, op === 'execute', database);
+    const { key, adapter, scope } = await this.authorize(projectPath, connId, op === 'execute', database, true);
     const kind = adapter.kind;
     // 数据锁语句级闸门：放在确认之前——锁外语句直接拒绝，不给「确认后仍失败」的错觉
     this.assertStatementScope(scope, kind, key, connId, op, statement, database);

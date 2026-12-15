@@ -86,6 +86,31 @@ describe('data scope: statement gate', () => {
       await fx.dispose();
     }
   });
+
+  it('pg：显式 database 是目标库名（full 库放行）；未传时按默认库 fail-closed 并提示可用库', async () => {
+    const fx = await makeFixture('rw', { kind: 'postgresql' });
+    try {
+      fx.store.connections.create({
+        id: 'c2',
+        kind: 'postgresql',
+        name: 'pg-default',
+        fields: { host: '127.0.0.1', port: 5432, user: 'u', password: 'p', database: 'postgres' },
+      });
+      fx.store.grants.grant(normalizeProjectKey(fx.projectA), 'c2', 'rw', {
+        dataScope: { level: 'scoped', databases: ['mir_103196'], databaseModes: { mir_103196: 'full' } },
+      });
+
+      const ok = await fx.service.query(fx.projectA, 'c2', 'SELECT 1', undefined, undefined, 'mir_103196');
+      expect(isResult(ok)).toBe(true);
+
+      await expect(fx.service.query(fx.projectA, 'c2', 'SELECT 1')).rejects.toMatchObject({
+        code: 'DATABASE_NOT_GRANTED',
+        message: expect.stringContaining('allowed databases: mir_103196'),
+      });
+    } finally {
+      await fx.dispose();
+    }
+  });
 });
 
 describe('data scope: metadata filtering', () => {

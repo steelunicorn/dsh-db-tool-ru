@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  dbNameFromTarget,
   dbNameFromLocator,
   dateRuleFilters,
   extractSqlTargets,
@@ -469,6 +470,35 @@ describe('statementScopeViolation', () => {
     // 裸名单段 + 缺省 schema（defaultSchemaFor = public）→ public 键命中 full；写入放行
     expect(statementScopeViolation('postgresql', pg, 'UPDATE open_t SET a = 1 WHERE id = 1', undefined, 'mydb', 'public')).toBeUndefined();
     expect(statementScopeViolation('postgresql', pg, 'SELECT * FROM other.open_t', 'mydb.public', 'mydb')).toContain('other.open_t');
+  });
+
+  it('query/execute 的 database 是目标库名：pg/sqlserver 不按定位串拆 schema，sqlite 忽略参数', () => {
+    expect(dbNameFromTarget('postgresql', 'mir_103196', 'postgres')).toBe('mir_103196');
+    expect(dbNameFromTarget('postgresql', 'db.with.dot', 'postgres')).toBe('db.with.dot');
+    expect(dbNameFromTarget('sqlite', 'ignored', 'main')).toBe('main');
+
+    const pgFull: DataScope = { level: 'scoped', databases: ['mir_103196'], databaseModes: { mir_103196: 'full' } };
+    expect(statementScopeViolation('postgresql', pgFull, 'SELECT 1', 'mir_103196', 'postgres', 'public', true)).toBeUndefined();
+    expect(statementScopeViolation('postgresql', pgFull, 'SELECT * FROM public.orders', 'mir_103196', 'postgres', 'public', true)).toBeUndefined();
+    // 不传第七个参数（浏览定位语义）时维持原行为
+    expect(statementScopeViolation('postgresql', pgFull, 'SELECT 1', 'mir_103196', 'postgres', 'public')).toContain('"postgres"');
+
+    const pgPartial: DataScope = {
+      level: 'scoped',
+      databases: ['mir_103196'],
+      databaseModes: { mir_103196: 'partial' },
+      tables: { 'mir_103196.public': [{ name: 'orders', mode: 'full' }] },
+    };
+    expect(statementScopeViolation('postgresql', pgPartial, 'SELECT * FROM orders', 'mir_103196', 'postgres', 'public', true)).toBeUndefined();
+    expect(statementScopeViolation('postgresql', pgPartial, 'SELECT * FROM hidden', 'mir_103196', 'postgres', 'public', true)).toContain('hidden');
+
+    const ssPartial: DataScope = {
+      level: 'scoped',
+      databases: ['db1'],
+      databaseModes: { db1: 'partial' },
+      tables: { 'db1.dbo': [{ name: 'orders', mode: 'full' }] },
+    };
+    expect(statementScopeViolation('sqlserver', ssPartial, 'SELECT * FROM orders', 'db1', 'db1', 'dbo', true)).toBeUndefined();
   });
 
   it('sqlserver：schema.table 表在路由库；3 段首段才是库；定位串拆库对齐适配器', () => {

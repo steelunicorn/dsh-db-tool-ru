@@ -47,6 +47,8 @@ description: 通过 dsh-db-tool-ru 插件操作 9 种数据库（MySQL、Postgre
 
 授权可携带 `dataScope`。缺省或 `level: "all"` 表示不限制；`level: "scoped"` 只允许列出的库与表，库与表各有 `partial`/`full` 模式。`dataScope` 是唯一权威来源（`databases` 列表为其镜像）；只带 `databases` 的旧授权按 scoped 处理，其中这些库为 `full` 模式。在 `scoped` 下库列表为空，或「部分」库未勾选任何表时全部不可用；勾选的库默认 `full`。部分表每次读取最多 50 行，并可带行规则：`dateRules`（`{ database, table, column, days }`）或 `sampleRules`（`{ database, table }`，每天固定 50 行）。
 
+连接默认库不在数据范围时，不带 `database` 参数的 `query`/`execute` 会被有意拒绝：请用 `database` 显式传入允许的库（错误信息会列出可用库）。
+
 表不在范围内时返回 `DATA_DENIED`，并给出库、表与规则名——不要换个库表名重试，也不要试图用 `transfer` 或文件交换绕过：受限表上的这些操作是有意拒绝的。审计记录带 `[LOCK:date|sample|cap]`，据此可判断行为何被截断。
 
 ### 硬性上限与配额

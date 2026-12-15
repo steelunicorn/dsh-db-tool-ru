@@ -47,6 +47,8 @@ This project has the dsh-db-tool-ru plugin installed, which lets the model opera
 
 A grant may carry `dataScope`. Absent or `level: "all"` means no restriction; `level: "scoped"` allows only the listed databases/tables, with per-database and per-table `partial`/`full` modes. `dataScope` is the single source of truth (the `databases` list is its mirror); a legacy grant with only `databases` is treated as scoped with those databases in `full` mode. In `scoped`, an empty database list or a partial database with no tables grants nothing; a checked database defaults to `full`. Partial tables are capped at 50 rows per read and may carry a row rule: `dateRules` (`{ database, table, column, days }`) or `sampleRules` (`{ database, table }`, 50 fixed rows per day).
 
+If the connection's default database is outside the data scope, `query`/`execute` without a `database` parameter is rejected by design: pass an allowed database explicitly in `database` (the error lists the allowed databases).
+
 When a table is outside the range, the call fails with `DATA_DENIED` naming the database, table and rule — do not retry with another database or table name, and do not try to reach the rows through `transfer` or the file exchange: those are rejected for restricted tables by design. Audit entries carry `[LOCK:date|sample|cap]` so you can tell why rows were truncated.
 
 ### Hard limits and quotas
