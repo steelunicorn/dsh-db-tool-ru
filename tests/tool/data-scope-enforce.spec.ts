@@ -111,6 +111,25 @@ describe('data scope: statement gate', () => {
       await fx.dispose();
     }
   });
+
+  it('sqlserver：full 库的 CREATE SCHEMA 不被数据锁当成库名，进入确认流程', async () => {
+    const fx = await makeFixture('rw', { kind: 'sqlserver' });
+    try {
+      fx.store.connections.create({
+        id: 'ss1',
+        kind: 'sqlserver',
+        name: 'ss-default',
+        fields: { host: '127.0.0.1', port: 1433, user: 'u', password: 'p', database: 'odysseum_106437' },
+      });
+      fx.store.grants.grant(normalizeProjectKey(fx.projectA), 'ss1', 'rw', {
+        dataScope: { level: 'scoped', databases: ['odysseum_106437'], databaseModes: { odysseum_106437: 'full' } },
+      });
+      const r = await fx.service.execute(fx.projectA, 'ss1', 'CREATE SCHEMA mon AUTHORIZATION dbo');
+      expect(r).toMatchObject({ needConfirmation: true });
+    } finally {
+      await fx.dispose();
+    }
+  });
 });
 
 describe('data scope: metadata filtering', () => {

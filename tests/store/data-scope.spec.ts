@@ -357,6 +357,17 @@ describe('extractSqlTargets', () => {
     expect(extractSqlTargets('DROP DATABASE hidden').databases).toEqual(['hidden']);
     expect(extractSqlTargets('SELECT 1').tables).toEqual([]);
     expect(extractSqlTargets('SELECT 1 FROM DUAL').tables).toEqual([]);
+    expect(extractSqlTargets('CREATE SCHEMA mon AUTHORIZATION dbo')).toMatchObject({
+      databases: [],
+      schemas: ['mon'],
+      tables: [],
+    });
+    expect(extractSqlTargets('CREATE SCHEMA [mon] AUTHORIZATION [dbo]').schemas).toEqual(['mon']);
+    expect(extractSqlTargets('USE [odysseum_106437]; CREATE SCHEMA [mon] AUTHORIZATION [dbo]')).toMatchObject({
+      databases: ['odysseum_106437'],
+      schemas: ['mon'],
+      tables: [],
+    });
   });
 
   it('CTE 与真实表混用：真实表保留', () => {
@@ -511,6 +522,26 @@ describe('statementScopeViolation', () => {
     const ssKey: DataScope = { level: 'scoped', databases: ['db1'], databaseModes: { db1: 'partial' }, tables: { 'db1.dbo': [{ name: 'open_t', mode: 'full' }] } };
     expect(statementScopeViolation('sqlserver', ssKey, 'SELECT * FROM dbo.open_t', 'db1.dbo', 'db1')).toBeUndefined();
     expect(statementScopeViolation('sqlserver', ssKey, 'SELECT * FROM dbo.hidden', 'db1.dbo', 'db1')).toContain('hidden');
+  });
+
+  it('CREATE SCHEMA 不把 schema 名当成数据库名', () => {
+    const ssFull: DataScope = { level: 'scoped', databases: ['odysseum_106437'], databaseModes: { odysseum_106437: 'full' } };
+    expect(statementScopeViolation('sqlserver', ssFull, 'CREATE SCHEMA mon AUTHORIZATION dbo', 'odysseum_106437', 'odysseum_106437', 'dbo', true)).toBeUndefined();
+    expect(statementScopeViolation('sqlserver', ssFull, 'USE [odysseum_106437]; CREATE SCHEMA [mon] AUTHORIZATION [dbo]', 'odysseum_106437', 'odysseum_106437', 'dbo', true)).toBeUndefined();
+    const pgFull: DataScope = { level: 'scoped', databases: ['mir_103196'], databaseModes: { mir_103196: 'full' } };
+    expect(statementScopeViolation('postgresql', pgFull, 'CREATE SCHEMA mon AUTHORIZATION dbo', 'mir_103196', 'postgres', 'public', true)).toBeUndefined();
+    // частичная база: схема не полностью открыта — CREATE SCHEMA остаётся закрыт
+    const ssPartial: DataScope = {
+      level: 'scoped',
+      databases: ['odysseum_106437'],
+      databaseModes: { odysseum_106437: 'partial' },
+      tables: { 'odysseum_106437.dbo': [{ name: 'orders', mode: 'full' }] },
+    };
+    expect(statementScopeViolation('sqlserver', ssPartial, 'CREATE SCHEMA mon AUTHORIZATION dbo', 'odysseum_106437', 'odysseum_106437', 'dbo', true)).toContain('schema "mon"');
+    // MySQL/Oracle/DM: schema = база/owner, проверяем по белым спискам баз
+    const my: DataScope = { level: 'scoped', databases: ['db1'], databaseModes: { db1: 'full' } };
+    expect(statementScopeViolation('mysql', my, 'CREATE SCHEMA hidden', 'db1', 'db1', undefined, true)).toContain('"hidden"');
+    expect(statementScopeViolation('mysql', my, 'CREATE SCHEMA db1', 'db1', 'db1', undefined, true)).toBeUndefined();
   });
 
   it('oracle：owner.table 按 owner 白名单判', () => {
