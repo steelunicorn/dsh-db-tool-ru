@@ -2,6 +2,9 @@
  * 数据锁服务端强制（阶段 2）：语句级闸门、元数据过滤、对象定位、传输源拒绝。
  * 全部离线：fixture 注入内存假适配器，不装驱动。
  */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CONN_ID, makeFixture } from './fixture.js';
 import type { Fixture } from './fixture.js';
@@ -126,6 +129,94 @@ describe('data scope: statement gate', () => {
       });
       const r = await fx.service.execute(fx.projectA, 'ss1', 'CREATE SCHEMA mon AUTHORIZATION dbo');
       expect(r).toMatchObject({ needConfirmation: true });
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it('pg partial：execute/execute_file 放行函数/过程 DDL 体内的 CALL/EXECUTE，并要求确认', async () => {
+    const statements: string[] = [];
+    const fx = await makeFixture('rw', {
+      kind: 'postgresql',
+      execute: async (statement) => {
+        statements.push(statement);
+        return { affectedRows: 0, message: 'ok', commandTag: 'CREATE FUNCTION' };
+      },
+    });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbt-scope-pg-'));
+    try {
+      fx.store.connections.create({
+        id: 'pg1',
+        kind: 'postgresql',
+        name: 'pg-default',
+        fields: { host: '127.0.0.1', port: 5432, user: 'u', password: 'p', database: 'app' },
+      });
+      fx.store.grants.grant(normalizeProjectKey(dir), 'pg1', 'rw', {
+        dataScope: {
+          level: 'scoped',
+          databases: ['app'],
+          databaseModes: { app: 'partial' },
+          tables: { app: [{ name: 'users', mode: 'full' }] },
+        },
+      });
+      const fn = `create or replace function f() returns void
+as $function$
+begin
+  call pdt_settv('a', 1);
+  execute 'update hidden_table set x = 1';
+end;
+$function$ language plpgsql;`;
+      fs.writeFileSync(path.join(dir, 'fn.sql'), fn, 'utf8');
+
+      const fileFirst = await fx.service.executeFile(dir, 'pg1', { path: 'fn.sql' });
+      expect(fileFirst).toMatchObject({ needConfirmation: true });
+      expect(statements).toHaveLength(0);
+      await fx.service.executeFile(dir, 'pg1', {
+        path: 'fn.sql',
+        challengeId: (fileFirst as unknown as { challengeId: string }).challengeId,
+      });
+
+      const execFirst = await fx.service.execute(dir, 'pg1', fn);
+      expect(execFirst).toMatchObject({ needConfirmation: true });
+      await fx.service.execute(dir, 'pg1', fn, undefined, (execFirst as unknown as { challengeId: string }).challengeId);
+      expect(statements).toEqual([fn, fn]);
+
+      // 注释/字符串中的 call 放行；顶层 CALL 仍被 partial 策略拦截
+      await expect(fx.service.execute(dir, 'pg1', "select 'call pdt_settv()'::text")).resolves.toBeDefined();
+      await expect(fx.service.execute(dir, 'pg1', 'CALL pdt_settv()')).rejects.toMatchObject({
+        code: 'DATA_DENIED',
+        message: expect.stringContaining('stored procedure calls are unavailable in partial mode'),
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await fx.dispose();
+    }
+  });
+
+  it('ro-грант остаётся READ_ONLY для DDL функции в partial-режиме', async () => {
+    const fx = await makeFixture('ro', { kind: 'postgresql' });
+    try {
+      fx.store.connections.create({
+        id: 'pg1',
+        kind: 'postgresql',
+        name: 'pg-default',
+        fields: { host: '127.0.0.1', port: 5432, user: 'u', password: 'p', database: 'app' },
+      });
+      fx.store.grants.grant(normalizeProjectKey(fx.projectA), 'pg1', 'ro', {
+        dataScope: {
+          level: 'scoped',
+          databases: ['app'],
+          databaseModes: { app: 'partial' },
+          tables: { app: [{ name: 'users', mode: 'full' }] },
+        },
+      });
+      await expect(
+        fx.service.execute(
+          fx.projectA,
+          'pg1',
+          "create or replace function f() returns void as $function$ begin call pdt_settv(); end; $function$ language plpgsql;",
+        ),
+      ).rejects.toMatchObject({ code: 'READ_ONLY' });
     } finally {
       await fx.dispose();
     }

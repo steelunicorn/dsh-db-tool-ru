@@ -562,7 +562,8 @@ interface Tok {
 
 /**
  * 自由 SQL 目标提取（字面量感知）：
- *  - 跳过行注释（-- / 行首 #）、块注释、字符串字面量（'...' 含 '' 转义与 N 前缀）；
+ *  - 跳过行注释（-- / 行首 #）、块注释、字符串字面量（'...' 含 '' 转义与 N 前缀）
+ *    以及 PostgreSQL/GaussDB 美元引号字符串（$$...$$ / $tag$...$tag$）；
  *  - 标识符支持裸名、反引号、双引号、方括号（含内部转义）；
  *  - 目标关键字后的点分链记为对象；紧跟 '(' 的标识符视为函数调用跳过；
  *  - WITH 定义的 CTE 名排除（引用 CTE 不算真实表；SQL 语义中 CTE 同名遮蔽真实表，
@@ -606,6 +607,27 @@ export function extractSqlTargets(statement: string): SqlTargets {
         i++;
       }
       continue;
+    }
+    // PostgreSQL/GaussDB 美元引号字符串：函数/过程体（AS $function$ ... $function$）作为字面量整体跳过；
+    // 体内的 CALL/EXECUTE 不属于顶层存储过程调用，也不从体内提取对象目标。
+    if (ch === '$') {
+      let j = i + 1;
+      if (statement[j] === '$') {
+        j++;
+      } else if (j < n && /[A-Za-z_]/.test(statement[j]!)) {
+        j++;
+        while (j < n && /[A-Za-z0-9_]/.test(statement[j]!)) j++;
+        if (statement[j] !== '$') j = i;
+        else j++;
+      } else {
+        j = i;
+      }
+      if (j > i + 1) {
+        const tag = statement.slice(i, j);
+        const close = statement.indexOf(tag, j);
+        i = close === -1 ? n : close + tag.length;
+        continue;
+      }
     }
     // 逗号（带深度，供表清单重臂判定）与点号（点分链续接标记）
     if (ch === ',') { tokens.push({ text: ',', quoted: false, fn: false, depth }); i++; continue; }

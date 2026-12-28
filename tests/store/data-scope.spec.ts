@@ -348,6 +348,40 @@ describe('extractSqlTargets', () => {
     expect(extractSqlTargets("SELECT 'FROM x' AS s FROM real").tables).toEqual(['real']);
     expect(extractSqlTargets('SELECT /* FROM hidden */ 1 FROM visible').tables).toEqual(['visible']);
     expect(extractSqlTargets("SELECT * FROM t WHERE c = 'DROP TABLE secret'").tables).toEqual(['t']);
+    expect(extractSqlTargets("SELECT 'call pdt_settv()' AS s -- call pdt_settv()\n").procCall).toBe(false);
+  });
+
+  it('美元引号函数/过程体内的 CALL/EXECUTE 和表名不触发目标提取', () => {
+    const fn = `create or replace function f() returns void
+language plpgsql
+as $function$
+begin
+  call pdt_settv('a', 1);
+  execute 'update hidden_table set x = 1';
+  perform 1 from secret_table;
+end;
+$function$;`;
+    expect(extractSqlTargets(fn)).toMatchObject({
+      head: 'create',
+      tables: [],
+      databases: [],
+      schemas: [],
+      remoteAccess: false,
+      procCall: false,
+    });
+
+    const proc = `create or replace procedure p()
+as $body$
+begin
+  call pdt_settv();
+  execute 'delete from secret_table';
+end;
+$body$ language plpgsql;`;
+    expect(extractSqlTargets(proc)).toMatchObject({ head: 'create', tables: [], procCall: false });
+
+    // 不同标签不互相截断；$1 不是美元引号；引号外目标仍照常提取。
+    expect(extractSqlTargets("select $outer$ $$call x()$$ $outer$, $1 from real_t").tables).toEqual(['real_t']);
+    expect(extractSqlTargets("do $outer$ begin execute $inner$ call x() $inner$; end $outer$;").procCall).toBe(false);
   });
 
   it('函数形态跳过；CTE 名排除；USE/DROP DATABASE 入 databases', () => {
@@ -394,6 +428,7 @@ describe('extractSqlTargets', () => {
     expect(extractSqlTargets("SELECT dblink('host', 'select 1')").remoteAccess).toBe(true);
     expect(extractSqlTargets('CALL do_stuff()').procCall).toBe(true);
     expect(extractSqlTargets("EXEC sp_executesql N'SELECT 1'").procCall).toBe(true);
+    expect(extractSqlTargets("execute immediate 'select 1'").procCall).toBe(true);
     expect(extractSqlTargets('SELECT * FROM t').remoteAccess).toBe(false);
   });
 
@@ -563,6 +598,33 @@ describe('statementScopeViolation', () => {
     expect(statementScopeViolation('mysql', s, 'CALL do_stuff()', 'db1', 'db1')).toMatch(/stored procedure/);
     // full 表不豁免远端通道/存储过程
     expect(statementScopeViolation('mysql', s, "SELECT * FROM OPENQUERY(ls, 'select * from open_t')", 'db1', 'db1')).toMatch(/external-source/);
+  });
+
+  it('pg partial：函数/过程 DDL 体内的 CALL/EXECUTE 不误拒，顶层 CALL 仍拒绝', () => {
+    const pgPartial: DataScope = {
+      level: 'scoped',
+      databases: ['db1'],
+      databaseModes: { db1: 'partial' },
+      tables: { db1: [{ name: 'users', mode: 'full' }] },
+    };
+    const fn = `create or replace function f() returns void
+language plpgsql
+as $function$
+begin
+  call pdt_settv('a', 1);
+  execute 'update hidden_table set x = 1';
+end;
+$function$;`;
+    expect(statementScopeViolation('postgresql', pgPartial, fn, undefined, 'db1', 'public')).toBeUndefined();
+    const proc = `create or replace procedure p()
+as $body$
+begin
+  execute 'delete from hidden_table';
+end;
+$body$ language plpgsql;`;
+    expect(statementScopeViolation('postgresql', pgPartial, proc, undefined, 'db1', 'public')).toBeUndefined();
+    expect(statementScopeViolation('postgresql', pgPartial, 'CALL pdt_settv()', undefined, 'db1', 'public')).toMatch(/stored procedure/);
+    expect(statementScopeViolation('postgresql', pgPartial, "SELECT 'call pdt_settv()'::text", undefined, 'db1', 'public')).toBeUndefined();
   });
 
   it('CTE 引用不误拒（同名遮蔽语义）', () => {
